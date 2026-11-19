@@ -186,6 +186,24 @@ If such a set exists, the Algorithm survives forever on boards of size at most `
 
 **Projection for MQ=5, MS=12:** about 2·10⁹ stored states × 7.5 ≈ 1.5·10¹⁰ safe-set states × ~43 bytes ≈ 600–700 GB on top of the search. Ideas if revisited: pre-size the visited set (growing leaves old tables behind), keep the frontier as `u64` keys instead of 16-byte states, and drop the limits from the key where a dominance argument allows it.
 
+### Win levels (`--win-levels`, NEXT_STEPS Task 7)
+
+**Status:** done, then reverted so as not to clutter the repo. The code (`rust/src/win_levels.rs`, about 570 lines, plus the `--win-levels` / `--win-levels-list` flags) is in commit 2ea5472; the revert is be07311. That commit also drafted a Task 8 (a chain checker for a window-closure certificate on unbounded boards, reusing this universe); the draft is in the same commit's `NEXT_STEPS.md`.
+
+**What it did:** `-q` = MQ, `-s` = bound `N`. It enumerated every state reachable at bound `N` with any colour (normalised, limits included; states with `N` segments not stored), then computed each state's **level**: the smallest bound `n ≥ size` at which Builder wins from it with no depth limit (0 = none up to `N`). Report: universe size per segment count, the empty state's level, states per level, Table A (states with `level == n` and `size ≤ n − 1`) and Table B (the window property for each `B0`; `full` = `N ≥ 2·B0 − 1`). Cross-checked against the solver for MQ=3 MS=5 and MQ=4 MS=8.
+
+**Runs:** MQ=2 N=7; MQ=3 N=9–11; MQ=4 N=8–10.
+
+| MQ | level(empty) | smallest `B0` with no counterexamples | `2·(MQ−1)+1` | `2·MQ` | `3·(MQ−1)+1` |
+|---|---|---|---|---|---|
+| 2 | 3 | 3 | 3 | 4 | 4 |
+| 3 | 5 | 5 | 5 | 6 | 7 |
+| 4 | 8 | 8 | 7 (refuted) | 8 | 10 |
+
+**Why it's vacuous for MQ ≤ 4:** every non-empty state reduces step by step to the empty state, so `level(s) ≤ max(size(s), level(empty))` (checked on every run). So every window of size `B0 ≥ level(empty)` has level `B0`, Table B has no counterexamples for any such `B0`, and Table A is zero above `n = level(empty)`. "Smallest `B0` = level of the empty state" holds by construction. It can't separate `2·MQ` from `3·(MQ−1)+1`; it only refutes `2·(MQ−1)+1` at MQ=4. Builder wins in these cases, so every position wins; the lemma can only be tested where Builder loses, i.e. MQ=5.
+
+**Cost (16 threads):** MQ=4 N=10: 39.8M states, 129 s, 3.6 GB peak RSS. MQ=3 N=11: 68.5M states, 165 s, 6.4 GB. About 90–100 bytes per state; each extra segment multiplies the universe by about 8 (MQ=3) or 12 (MQ=4). Almost all the time goes into the enumeration.
+
 ## Tools and infrastructure
 
 - **Cleanup:** only the main solver is left. `simple_state/` was flattened into `src/`, and the old `linear_axis` solver, the extra binaries, the scripts and unused code were removed.

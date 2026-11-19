@@ -29,7 +29,7 @@ The open question is whether MQ=5 is the first case where Builder cannot force `
 3. faster runs (Tasks 3 and 4),
 4. the ability to run MS=13 (Task 5),
 5. a check of whether the search reports "lose" at depths where a win exists (Task 6),
-6. a test, on MQ=2, 3, 4, of the lemma that a proof for unbounded boards needs (Task 7).
+6. a test, on MQ=2, 3, 4, of the lemma that a proof for unbounded boards needs (Task 7; done, and vacuous there).
 
 ## Rules for all tasks
 
@@ -322,6 +322,8 @@ Checks:
 Then measure with `bench`, 5 runs each, on MQ=4 MS=8, 9, 10 and MQ=5 MS=9 (same `-d` and time cap as in Task 3): depth of the win, total time, total expansions, for the default and for `--exact-losses`. Tainted states are searched again on every visit, so the run may be much slower; a result of "exact but slower" is a valid outcome.
 
 ## Task 7: does a larger board help Builder from any position?
+
+**Status: done, reverted** (code in commit 2ea5472, reverted in be07311 to keep the repo small; see `OPTIMISATIONS.md`, "Win levels"). The empty state's level is 3 / 5 / 8 for MQ=2 / 3 / 4. **The result is vacuous for MQ ≤ 4:** every state reduces step by step to the empty state, so `level(s) ≤ max(size(s), level(empty))`, and Table B has no counterexamples for any `B0 ≥ level(empty)` by construction. It cannot tell `2·MQ` from `3·(MQ−1)+1`; it only refutes `2·(MQ−1)+1` for MQ=4 (`B0 = 7` has counterexamples). Table A is zero above `n = level(empty)`. The tool is only informative for MQ=5, where the empty state has no level.
 
 Independent of all other tasks. It adds a separate analysis mode and does not change the search.
 
