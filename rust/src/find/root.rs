@@ -146,7 +146,7 @@ impl<const MAX_CLIQUE: u32> State<MAX_CLIQUE> {
         }
     }
 
-    fn format_elapsed_precise(elapsed: std::time::Duration) -> String {
+    pub(super) fn format_elapsed_precise(elapsed: std::time::Duration) -> String {
         let secs = elapsed.as_secs();
         let millis = elapsed.subsec_millis();
         if secs >= 3600 {
@@ -164,7 +164,7 @@ impl<const MAX_CLIQUE: u32> State<MAX_CLIQUE> {
         }
     }
 
-    fn format_time_now() -> String {
+    pub(super) fn format_time_now() -> String {
         Local::now().format("%H:%M:%S %d.%m").to_string()
     }
 
@@ -341,6 +341,6 @@ mod quiet_test {
         assert!(matches!(outcome.result, FindResult::Losing));
         let stopped = outcome.stopped_quiet.expect("did not stop by itself");
         assert!(stopped < 40, "stopped only at depth {stopped}");
-        assert!(root.verify_loss(&search_state, 7).is_verified());
+        assert!(root.verify_loss(&search_state, 7, false).is_verified());
     }
 }

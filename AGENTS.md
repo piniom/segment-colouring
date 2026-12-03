@@ -40,6 +40,8 @@ The program prints one row per iterative-deepening depth: time, result, state co
   - Find a state's line by normalising it. States at the size limit have no line (the Algorithm makes no choice there); their reductions do.
   - There is no C++ checker for it yet. The test `writes_checkable_algorithm_strategies` checks the file on its own: exactly the state's insert moves, allowed colours, every outcome and every reduction has a line.
   - Size: MQ=4 MS=7 is about 25k lines (3 MB).
+  - **Log** (also with plain `--verify-loss`): after the search table, one row per breadth-first layer of the safe set: `finished` time, layer `elapsed`, `total` time, `expanded` (states of the layer), `new` (states it added), `visited` (safe set so far), `states/s`, `written` (bytes of the file) and `rss`/`peak_rss`. A layer running longer than 30 s prints a progress line every 30 s: expanded so far, percentage, rate, an ETA for the layer, visited, written and memory. Threads add to the progress counter only once per 1024 states.
+  - MQ=5 MS=9 (16 threads): 3.29M states in 25 layers, 35–50 s, 605 MB file. The logging costs nothing measurable.
 - **`--stop-after-quiet <N>`** (default off): end the search with "lose" after `N` consecutive quiet depths: no state count changed, below the size limit or at it (`w_below`, `t_below`, `w_limit`, `l_limit`; entry counts may still change). Without it a losing search runs to `-d`. With it, each depth waits for the printer's map count before the next one starts (normally the count overlaps the next depth).
 
 ## Environment

@@ -130,12 +130,12 @@ fn run<const MAX_CLIQUE: u32>(args: &Args) {
     let verification = (verify && matches!(result, FindResult::Losing)).then(|| {
         let verify_start = Instant::now();
         let verification = match &args.algorithm_strategy {
-            None => state.verify_loss(&search_state, args.max_size),
+            None => state.verify_loss(&search_state, args.max_size, true),
             Some(path) => {
                 let file = std::fs::File::create(path).expect("cannot create the strategy file");
                 let mut w = std::io::BufWriter::with_capacity(1 << 20, file);
                 let verification = state
-                    .algorithm_strategy(&search_state, args.max_size, &mut w)
+                    .algorithm_strategy(&search_state, args.max_size, &mut w, true)
                     .expect("cannot write the Algorithm strategy");
                 drop(w);
                 if verification.is_verified() {

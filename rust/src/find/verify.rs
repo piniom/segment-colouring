@@ -22,11 +22,21 @@
 use dashmap::DashSet;
 use rayon::prelude::*;
 use smallvec::SmallVec;
-use std::{fmt::Write as _, hash::Hash, io::Write, sync::Mutex};
+use std::{
+    fmt::Write as _,
+    hash::Hash,
+    io::Write,
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        mpsc, Mutex,
+    },
+    time::{Duration, Instant},
+};
 
 use super::search_state::{FindStatus, SearchState};
 use crate::{
     moves::Move,
+    memory::{self, format_bytes},
     state::{compressed::CompressedState, State},
 };
 
@@ -87,6 +97,11 @@ impl<const MAX_CLIQUE: u32> std::fmt::Display for Verification<MAX_CLIQUE> {
             }
         }
     }
+}
+
+/// Current (Linux) or peak (macOS) RSS, for the log.
+fn memory_column() -> String {
+    memory::current().best_rss().map_or("-".into(), format_bytes)
 }
 
 struct Failure<const MAX_CLIQUE: u32> {
@@ -186,22 +201,47 @@ type Output<'a> = Option<Mutex<&'a mut (dyn Write + Send)>>;
 /// A thread's buffer is handed to the output once it holds this many bytes.
 const FLUSH_BYTES: usize = 1 << 20;
 
+/// With logging, a layer running longer than this prints a progress line this often.
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Threads add their expanded-state counts to the shared progress counter in batches of
+/// this many, so the counter is touched rarely even with hundreds of threads.
+const PROGRESS_BATCH: u64 = 1024;
+
 struct Verifier<'a, const MAX_CLIQUE: u32, K> {
     search_state: &'a SearchState<MAX_CLIQUE>,
     visited: DashSet<K>,
     max_size: u8,
     out: Output<'a>,
+    /// Print a row per layer and progress lines within long layers.
+    log: bool,
+    /// States of the current layer expanded so far (in batches; only with `log`).
+    expanded: AtomicU64,
+    /// Bytes handed to the output (updated under the output lock).
+    written: AtomicU64,
+}
+
+/// What one thread collects while expanding part of a layer.
+#[derive(Default)]
+struct LayerPart<const MAX_CLIQUE: u32> {
+    new: Vec<State<MAX_CLIQUE>>,
+    sizes: SizeCounts,
+    lines: String,
+    /// Expanded states not yet added to `Verifier::expanded`.
+    unreported: u64,
 }
 
 impl<const MAX_CLIQUE: u32> State<MAX_CLIQUE> {
     /// Tries to build a safe set from this state (see the module docs), layer by layer in
     /// parallel. `search_state` only guides the choice of colours.
+    /// With `log`, prints a row per breadth-first layer and progress lines in long layers.
     pub fn verify_loss(
         &self,
         search_state: &SearchState<MAX_CLIQUE>,
         max_size: u8,
+        log: bool,
     ) -> Verification<MAX_CLIQUE> {
-        self.verify_loss_into(search_state, max_size, None)
+        self.verify_loss_into(search_state, max_size, None, log)
     }
 
     /// Like `verify_loss`, and also writes the safe set to `w` as an Algorithm strategy:
@@ -223,9 +263,10 @@ impl<const MAX_CLIQUE: u32> State<MAX_CLIQUE> {
         search_state: &SearchState<MAX_CLIQUE>,
         max_size: u8,
         w: &mut (dyn Write + Send),
+        log: bool,
     ) -> std::io::Result<Verification<MAX_CLIQUE>> {
         writeln!(w, "{} {} {}", MAX_CLIQUE, Self::EXPECTED_COLOURS - 1, max_size)?;
-        let result = self.verify_loss_into(search_state, max_size, Some(&mut *w));
+        let result = self.verify_loss_into(search_state, max_size, Some(&mut *w), log);
         w.flush()?;
         Ok(result)
     }
@@ -235,19 +276,33 @@ impl<const MAX_CLIQUE: u32> State<MAX_CLIQUE> {
         search_state: &'a SearchState<MAX_CLIQUE>,
         max_size: u8,
         out: Option<&'a mut (dyn Write + Send)>,
+        log: bool,
     ) -> Verification<MAX_CLIQUE> {
         let out = out.map(Mutex::new);
         if max_size <= MAX_U64_KEY_SIZE + 1 {
-            Verifier::<MAX_CLIQUE, u64>::new(search_state, max_size, out).run(*self)
+            Verifier::<MAX_CLIQUE, u64>::new(search_state, max_size, out, log).run(*self)
         } else {
-            Verifier::<MAX_CLIQUE, u128>::new(search_state, max_size, out).run(*self)
+            Verifier::<MAX_CLIQUE, u128>::new(search_state, max_size, out, log).run(*self)
         }
     }
 }
 
 impl<'a, const MAX_CLIQUE: u32, K: VisitKey> Verifier<'a, MAX_CLIQUE, K> {
-    fn new(search_state: &'a SearchState<MAX_CLIQUE>, max_size: u8, out: Output<'a>) -> Self {
-        Self { search_state, visited: DashSet::new(), max_size, out }
+    fn new(
+        search_state: &'a SearchState<MAX_CLIQUE>,
+        max_size: u8,
+        out: Output<'a>,
+        log: bool,
+    ) -> Self {
+        Self {
+            search_state,
+            visited: DashSet::new(),
+            max_size,
+            out,
+            log,
+            expanded: AtomicU64::new(0),
+            written: AtomicU64::new(0),
+        }
     }
 
     /// Hands `buf` to the output (if any) and empties it. Panics on a write error.
@@ -256,6 +311,7 @@ impl<'a, const MAX_CLIQUE: u32, K: VisitKey> Verifier<'a, MAX_CLIQUE, K> {
             if !buf.is_empty() {
                 let mut w = out.lock().unwrap_or_else(|e| e.into_inner());
                 w.write_all(buf.as_bytes()).expect("cannot write the Algorithm strategy");
+                self.written.fetch_add(buf.len() as u64, Relaxed);
             }
         }
         buf.clear();
@@ -278,50 +334,176 @@ impl<'a, const MAX_CLIQUE: u32, K: VisitKey> Verifier<'a, MAX_CLIQUE, K> {
         self.visited.insert(K::of(&start));
         by_size[start.size() as usize] += 1;
         let mut frontier = vec![start];
-        let writing = self.out.is_some();
+        let started = Instant::now();
+        if self.log {
+            self.print_header();
+        }
+        let mut layer = 0u32;
         while !frontier.is_empty() {
-            // Each thread collects the new states, their size counts and its strategy lines;
-            // no shared counters.
-            let layer = frontier
-                .par_iter()
-                .try_fold(
-                    || (Vec::new(), SizeCounts::default(), String::new()),
-                    |(mut new, mut sizes, mut lines), s| {
-                        let line = writing.then_some(&mut lines);
-                        self.safe_set_children(s, line, |c| {
-                            if self.visited.insert(K::of(&c)) {
-                                sizes[c.size() as usize] += 1;
-                                new.push(c);
-                            }
-                        })?;
-                        if lines.len() >= FLUSH_BYTES {
-                            self.flush(&mut lines);
+            layer += 1;
+            let layer_start = Instant::now();
+            self.expanded.store(0, Relaxed);
+            let result = std::thread::scope(|scope| {
+                // The progress printer stops when `stop` is dropped (the layer is done).
+                let (stop, stopped) = mpsc::channel::<()>();
+                if self.log {
+                    let total = frontier.len();
+                    scope.spawn(move || {
+                        while let Err(mpsc::RecvTimeoutError::Timeout) =
+                            stopped.recv_timeout(PROGRESS_INTERVAL)
+                        {
+                            self.print_progress(layer, total, layer_start, started);
                         }
-                        Ok((new, sizes, lines))
-                    },
-                )
-                .try_reduce(
-                    || (Vec::new(), SizeCounts::default(), String::new()),
-                    |(mut a, mut sa, mut la), (mut b, sb, lb)| {
-                        a.append(&mut b);
-                        sa.iter_mut().zip(sb).for_each(|(x, y)| *x += y);
-                        la.push_str(&lb);
-                        if la.len() >= FLUSH_BYTES {
-                            self.flush(&mut la);
-                        }
-                        Ok((a, sa, la))
-                    },
-                );
-            match layer {
-                Ok((new, sizes, mut lines)) => {
+                    });
+                }
+                let result = self.expand_layer(&frontier);
+                drop(stop);
+                result
+            });
+            match result {
+                Ok(LayerPart { new, sizes, mut lines, .. }) => {
                     by_size.iter_mut().zip(sizes).for_each(|(x, y)| *x += y);
                     self.flush(&mut lines);
+                    if self.log {
+                        self.print_row(layer, frontier.len(), new.len(), layer_start, started);
+                    }
                     frontier = new;
                 }
-                Err(f) => return failed(f),
+                Err(f) => {
+                    if self.log {
+                        println!("layer {layer} failed after {}", State::<MAX_CLIQUE>::format_elapsed_precise(started.elapsed()));
+                    }
+                    return failed(f);
+                }
             }
         }
         Verification::Verified { by_size }
+    }
+
+    /// Expands one breadth-first layer in parallel. Each thread collects its new states,
+    /// size counts and strategy lines; no shared counters except the batched progress.
+    fn expand_layer(
+        &self,
+        frontier: &[State<MAX_CLIQUE>],
+    ) -> Result<LayerPart<MAX_CLIQUE>, Failure<MAX_CLIQUE>> {
+        let writing = self.out.is_some();
+        let mut part = frontier
+            .par_iter()
+            .try_fold(LayerPart::default, |mut part, s| {
+                let line = writing.then_some(&mut part.lines);
+                let (new, sizes) = (&mut part.new, &mut part.sizes);
+                self.safe_set_children(s, line, |c| {
+                    if self.visited.insert(K::of(&c)) {
+                        sizes[c.size() as usize] += 1;
+                        new.push(c);
+                    }
+                })?;
+                if part.lines.len() >= FLUSH_BYTES {
+                    self.flush(&mut part.lines);
+                }
+                part.unreported += 1;
+                if self.log && part.unreported >= PROGRESS_BATCH {
+                    self.expanded.fetch_add(part.unreported, Relaxed);
+                    part.unreported = 0;
+                }
+                Ok(part)
+            })
+            .try_reduce(LayerPart::default, |mut a, mut b| {
+                a.new.append(&mut b.new);
+                a.sizes.iter_mut().zip(b.sizes).for_each(|(x, y)| *x += y);
+                a.lines.push_str(&b.lines);
+                if a.lines.len() >= FLUSH_BYTES {
+                    self.flush(&mut a.lines);
+                }
+                a.unreported += b.unreported;
+                Ok(a)
+            })?;
+        self.expanded.fetch_add(part.unreported, Relaxed);
+        part.unreported = 0;
+        Ok(part)
+    }
+
+    fn print_header(&self) {
+        println!();
+        println!(
+            "Building the safe set (MQ={}, MS={}{})",
+            MAX_CLIQUE,
+            self.max_size,
+            if self.out.is_some() { ", writing the Algorithm strategy" } else { "" }
+        );
+        println!(
+            "{:<6} {:<15} {:<14} {:<14} {:<13} {:<13} {:<13} {:<12} {:<11} {}",
+            "layer",
+            "finished",
+            "elapsed",
+            "total",
+            "expanded",
+            "new",
+            "visited",
+            "states/s",
+            "written",
+            if cfg!(target_os = "linux") { "rss" } else { "peak_rss" },
+        );
+    }
+
+    /// One row per finished layer: the states it expanded and the new ones it found.
+    fn print_row(
+        &self,
+        layer: u32,
+        expanded: usize,
+        new: usize,
+        layer_start: Instant,
+        started: Instant,
+    ) {
+        let elapsed = layer_start.elapsed();
+        let rate = expanded as f64 / elapsed.as_secs_f64().max(1e-9);
+        println!(
+            "{:<6} {:<15} {:<14} {:<14} {:<13} {:<13} {:<13} {:<12.0} {:<11} {}",
+            layer,
+            State::<MAX_CLIQUE>::format_time_now(),
+            State::<MAX_CLIQUE>::format_elapsed_precise(elapsed),
+            State::<MAX_CLIQUE>::format_elapsed_precise(started.elapsed()),
+            expanded,
+            new,
+            self.visited.len(),
+            rate,
+            self.written_column(),
+            memory_column(),
+        );
+    }
+
+    /// A progress line within a long layer.
+    fn print_progress(&self, layer: u32, total: usize, layer_start: Instant, started: Instant) {
+        let done = self.expanded.load(Relaxed);
+        let elapsed = layer_start.elapsed();
+        let rate = done as f64 / elapsed.as_secs_f64().max(1e-9);
+        let eta = if done == 0 {
+            "-".to_string()
+        } else {
+            let left = (total as u64).saturating_sub(done) as f64 / rate;
+            State::<MAX_CLIQUE>::format_elapsed_precise(Duration::from_secs_f64(left))
+        };
+        println!(
+            "  layer {layer} at {}: {done}/{total} expanded ({:.1}%), {:.0} states/s, eta {eta}, \
+             layer {}, total {}, visited {}, written {}, {} {}",
+            State::<MAX_CLIQUE>::format_time_now(),
+            100.0 * done as f64 / total.max(1) as f64,
+            rate,
+            State::<MAX_CLIQUE>::format_elapsed_precise(elapsed),
+            State::<MAX_CLIQUE>::format_elapsed_precise(started.elapsed()),
+            self.visited.len(),
+            self.written_column(),
+            if cfg!(target_os = "linux") { "rss" } else { "peak_rss" },
+            memory_column(),
+        );
+    }
+
+    fn written_column(&self) -> String {
+        if self.out.is_some() {
+            format_bytes(self.written.load(Relaxed))
+        } else {
+            "-".to_string()
+        }
     }
 
     /// Passes to `add` the states that rules 2 and 3 put into the safe set for the
@@ -444,7 +626,7 @@ mod test {
         let won = (3..=depth)
             .any(|d| matches!(root.find_strategy(&search_state, d, max_size), FindResult::Winning));
         assert!(!won, "MQ={MQ}, MS={max_size}: the search found a win");
-        let result = root.verify_loss(&search_state, max_size);
+        let result = root.verify_loss(&search_state, max_size, false);
         println!("MQ={MQ}, MS={max_size}, d={depth}: {result}, map {}", search_state.map.len());
         result
     }
@@ -477,7 +659,7 @@ mod test {
             for d in 3..=depth {
                 root.find_strategy(&search_state, d, max_size);
             }
-            let result = root.algorithm_strategy(&search_state, max_size, &mut out).unwrap();
+            let result = root.algorithm_strategy(&search_state, max_size, &mut out, false).unwrap();
             assert!(result.is_verified(), "{result}");
         }
         let text = String::from_utf8(out).unwrap();
@@ -539,7 +721,7 @@ mod test {
     /// Without any map knowledge, a won game still cannot be verified.
     #[test]
     fn rejects_won_game_with_empty_map() {
-        let result = State::<3>::new().verify_loss(&SearchState::<3>::new(), 5);
+        let result = State::<3>::new().verify_loss(&SearchState::<3>::new(), 5, false);
         assert!(!result.is_verified(), "{result}");
     }
 
@@ -557,8 +739,8 @@ mod test {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
         let (a, b) = pool.install(|| {
             (
-                Verifier::<4, u64>::new(&search_state, 7, None).run(root),
-                Verifier::<4, u128>::new(&search_state, 7, None).run(root),
+                Verifier::<4, u64>::new(&search_state, 7, None, false).run(root),
+                Verifier::<4, u128>::new(&search_state, 7, None, false).run(root),
             )
         });
         assert!(a.is_verified() && b.is_verified());
