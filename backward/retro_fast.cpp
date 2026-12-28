@@ -153,7 +153,7 @@ static State drop_last(const State& s) {
 // Sparse variant: the winning states are kept in two lock-free hash sets instead of bit arrays,
 // so memory follows the number of wins and not the number of states.
 struct Sparse {
-    std::atomic<u64>* tab = nullptr; u64 mask = 0; std::atomic<u64> count{0}; bool soft = false;
+    std::atomic<u64>* tab = nullptr; u64 mask = 0; std::atomic<u64> count{0}; int limit = 80; std::atomic<bool> full{false};
     void init(int lg) {
         size_t huge = 1 << 21, size = ((size_t)8 << lg); if (size < huge) size = huge;
         void* p = aligned_alloc(huge, size); if (!p) { fprintf(stderr, "not enough memory\n"); exit(2); }
@@ -165,11 +165,11 @@ struct Sparse {
     int level(u64 k) const { for (u64 at = h(k) & mask;; at = (at + 1) & mask) { u64 v = tab[at].load(std::memory_order_relaxed); if ((v & LOW) == k + 1) return (int)(v >> 48); if (v == 0) return 0; } }
     bool add(u64 k, int round) {                        // true if k was not there
         u64 mine = (k + 1) | (u64)round << 48;
-        if (soft && count.load(std::memory_order_relaxed) * 10 > (mask + 1) * 7) return false;
+        if (count.load(std::memory_order_relaxed) * 100 > (mask + 1) * (u64)limit) { full.store(true, std::memory_order_relaxed); return false; }
         for (u64 at = h(k) & mask;; at = (at + 1) & mask) {
             u64 v = tab[at].load(std::memory_order_relaxed);
             if ((v & LOW) == k + 1) return false;
-            if (v == 0) { if (tab[at].compare_exchange_strong(v, mine)) { if ((count.fetch_add(1) + 1) * 10 > (mask + 1) * 8) { fprintf(stderr, "hash set full\n"); exit(3); } return true; } if ((v & LOW) == k + 1) return false; }
+            if (v == 0) { if (tab[at].compare_exchange_strong(v, mine)) { count.fetch_add(1); return true; } if ((v & LOW) == k + 1) return false; }
         }
     }
 };
@@ -367,7 +367,7 @@ static int level_of_any(const State& t) {
     int a = won_set.level(rank_of(drop_first(t))), b = won_set.level(rank_of(drop_last(t)));
     return !a ? b : !b ? a : std::min(a, b);
 }
-static void record_win(const State& s, int lv) { won_set.add(rank_of(s), lv); won_set.add(rank_of(mirror(s)), lv); fwd_wins++; }
+static bool record_win(const State& s, int lv) { won_set.add(rank_of(s), lv); won_set.add(rank_of(mirror(s)), lv); if (won_set.full.load(std::memory_order_relaxed)) { fwd_stop = true; return false; } fwd_wins++; return true; }
 struct Rng { u64 x; uint32_t next() { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return (uint32_t)(x >> 16); } };
 static thread_local Rng rng;
 static bool fsolve(const State& s, int d);
@@ -381,7 +381,7 @@ static bool fsolve(const State& s, int d) {
     u64 key = canonical(s);
     if (fail_get(key) >= d) return false;
     fwd_nodes.fetch_add(1, std::memory_order_relaxed);
-    if (s.n > 0) { int a = won_set.level(rank_of(drop_first(s))), b = won_set.level(rank_of(drop_last(s))); if (a || b) { record_win(s, !a ? b : !b ? a : std::min(a, b)); return true; } }
+    if (s.n > 0) { int a = won_set.level(rank_of(drop_first(s))), b = won_set.level(rank_of(drop_last(s))); if (a || b) return record_win(s, !a ? b : !b ? a : std::min(a, b)); }
     struct Mv { int i, j, open; uint32_t order; };
     Mv moves[512]; int count = 0;
     int len = 2 * s.n, hi = len - s.b, st[2 * MAXN + 2]; st[0] = 0;
@@ -412,7 +412,7 @@ static bool fsolve(const State& s, int d) {
             open++;
         }
         if (dead) continue;
-        if (open == 0) { record_win(s, top + 1); return true; }
+        if (open == 0) return record_win(s, top + 1);
         if (count < 512) moves[count++] = {i, j, open, (uint32_t)open << 16 | (rng.next() & 0xffff)};
     }
     std::sort(moves, moves + count, [](const Mv& a, const Mv& b) { return a.order < b.order; });
@@ -426,7 +426,7 @@ static bool fsolve(const State& s, int d) {
             if (all) top = std::max(top, level_of_any(t));
         }
         if (fwd_stop.load(std::memory_order_relaxed)) return false;
-        if (all) { record_win(s, top + 1); return true; }
+        if (all) return record_win(s, top + 1);
     }
     fail_put(key, d);
     return false;
@@ -520,6 +520,7 @@ int main(int argc, char** argv) {
             });
             gather(layer);
         }
+        if (won_set.full || fresh_set.full) break;
         if (!start_won && won(0)) start_won = round;
         if (round == last_round) { printf("  stopping after round %d: %zu states up to mirror\n", round, layer.size()); break; }
         if (start_won && !all_wins) { printf("  the empty board wins in round %d, stopping\n", round); break; }
@@ -530,9 +531,12 @@ int main(int argc, char** argv) {
         layer.clear(); gather(layer);
         parallel(layer.size(), 4096, [&](int, u64 a, u64 b) { for (u64 x = a; x < b; x++) { u64 y = rank_of(mirror(state_of(layer[x]))); if (level) level[layer[x]] = level[y] = round + 1; set_won(layer[x]); set_won(y); } });
         printf("  %2d inserts: %zu winning states up to mirror, %.1fs\n", round, size, secs() - at); fflush(stdout);
+        if (won_set.full || fresh_set.full) break;
     }
     u64 wins = won_set.count.load();
-    printf("omega=%d C=%d N=%d: Builder %s", OMEGA, K + 1, N, start_won ? "WINS" : "LOSES");
+    bool cut = won_set.full || fresh_set.full || (!start_won && round == last_round && !layer.empty());   // backward rounds incomplete
+    if (won_set.full || fresh_set.full) printf("  TABLE FULL in round %d: the backward rounds are incomplete (every stored win is still a win)\n", round);
+    printf("omega=%d C=%d N=%d: Builder %s", OMEGA, K + 1, N, start_won ? "WINS" : cut ? "UNDECIDED after the backward rounds" : "LOSES");
     if (start_won) printf(" in %d inserts", start_won);
     printf(" | winning states: %llu of %llu | %.1fs\n", (unsigned long long)wins, (unsigned long long)total, secs());
     u64 per[MAXN + 1] = {};
@@ -541,8 +545,10 @@ int main(int argc, char** argv) {
     fflush(stdout);
     std::string out_file; for (int i = 5; i < argc; i++) if (std::string(argv[i]).rfind("strategy=", 0) == 0) out_file = argv[i] + 9;
     int fwd = 0, flg = 28; for (int i = 5; i < argc; i++) { if (std::string(argv[i]).rfind("fwd=", 0) == 0) fwd = atoi(argv[i] + 4); if (std::string(argv[i]).rfind("flg=", 0) == 0) flg = atoi(argv[i] + 4); }
+    if (!start_won && !cut) { printf("RESULT: LOSS (Builder cannot force %d colours on board %d; no closing check)\n", K + 1, N); return 0; }
+    if (!start_won && !fwd) { printf("RESULT: UNDECIDED (backward rounds incomplete and no forward search asked for; use a larger lg or fwd=D)\n"); return 4; }
     if (!start_won && fwd) {
-        fail_set.init(flg); fail_set.soft = true;
+        fail_set.init(flg); fail_set.limit = 70; won_set.limit = 95; won_set.full = false;
         for (int d = 1; d <= fwd && !start_won; d++) {
             double at = secs(); fwd_stop = false; fwd_nodes = 0; std::atomic<bool> answer{false};
             std::vector<std::thread> pool;
@@ -552,11 +558,15 @@ int main(int argc, char** argv) {
             });
             for (auto& t : pool) t.join();
             if (answer) start_won = won_set.level(0);
+            if (won_set.full) { printf("RESULT: UNDECIDED (table full during the forward search at %d inserts; use a larger lg)\n", d); return 4; }
             printf("  forward, %2d inserts to a known win: %s, %llu positions searched, %llu new wins, %llu failures stored, %.1fs\n", d, answer ? "YES" : "no", (unsigned long long)fwd_nodes.load(), (unsigned long long)fwd_wins.load(), (unsigned long long)fail_set.count.load(), secs() - at); fflush(stdout);
         }
         printf("forward search: Builder %s\n", start_won ? "WINS" : "has no win within this limit"); fflush(stdout);
+        if (!start_won) { printf("RESULT: UNDECIDED (no win within %d forward inserts)\n", fwd); return 4; }
     }
-    if (!start_won || out_file.empty()) return 0;
+    printf("RESULT: WIN (Builder forces %d colours with cliques of %d on board %d)\n", K + 1, OMEGA, N); fflush(stdout);
+    if (out_file.empty()) return 0;
+    u64 max_lines = 50000000; for (int i = 5; i < argc; i++) if (std::string(argv[i]).rfind("maxlines=", 0) == 0) max_lines = strtoull(argv[i] + 9, nullptr, 10);
     // A strategy file: from the empty board, one move per position. A drop must not raise the level,
     // an insert must lower it for every answer. Full boards have the level of their better drop.
     auto level_of = [&](const State& t) -> int {
@@ -581,6 +591,7 @@ int main(int argc, char** argv) {
     u64 n_ins = 0, n_drop = 0; int deepest = 0;
     auto want = [&](const State& t) { if (done.add(canonical(t), 1)) queue.push_back(t); };
     for (size_t q = 0; q < queue.size(); q++) {
+        if (queue.size() > max_lines) { fclose(out); remove(out_file.c_str()); printf("STRATEGY NOT WRITTEN: more than %llu positions (the win stands; raise maxlines=)\n", (unsigned long long)max_lines); return 5; }
         State s = queue[q]; int l = level_of(s); deepest = std::max(deepest, l);
         if (!l) { printf("no level for %s\n", text(s).c_str()); return 1; }
         if (s.n > 0) {
@@ -621,5 +632,5 @@ int main(int argc, char** argv) {
         if (!found_move) { printf("no move for %s, level %d\n", text(s).c_str(), l); return 1; }
     }
     fclose(out);
-    printf("%s: %zu positions, %llu inserts and %llu drops\n", out_file.c_str(), queue.size(), (unsigned long long)n_ins, (unsigned long long)n_drop);
+    printf("STRATEGY WRITTEN %s: %zu positions, %llu inserts and %llu drops\n", out_file.c_str(), queue.size(), (unsigned long long)n_ins, (unsigned long long)n_drop);
 }

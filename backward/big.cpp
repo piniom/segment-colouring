@@ -25,7 +25,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <fcntl.h>
 #include <sys/mman.h>
+#include <unistd.h>
 using u64 = uint64_t;
 
 static int OMEGA, K, N, THREADS, PEAKS;    // K = C - 1 colours for the Algorithm
@@ -367,6 +369,22 @@ static void immediate_wins(int n, uint32_t word, List& out) {
         }
     }
 }
+// Saves need room for two files, the old one and the new one. This reserves that room for a moment
+// and gives it back, so that a full disk or a quota shows up before the work and not after hours.
+static bool room_for_saves(const std::string& file, u64 bytes) {
+    std::vector<std::string> names = {file + ".room"};
+    if (access(file.c_str(), F_OK) != 0) names.push_back(file + ".room2");      // no save yet: room for both
+    bool ok = true;
+    for (auto& name : names) {
+        int fd = open(name.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        if (fd < 0 || posix_fallocate(fd, 0, (off_t)bytes) != 0) ok = false;
+        if (fd >= 0) close(fd);
+        if (!ok) break;
+    }
+    for (auto& name : names) unlink(name.c_str());
+    return ok;
+}
+
 static void arrangements(int n, int p, int ups, int open, uint32_t w, std::vector<std::pair<int, uint32_t>>& out) {
     if (p == 2 * n) { if (__builtin_popcount(w & ~(w >> 1)) <= PEAKS) out.push_back({n, w}); return; }
     if (ups < n && open < OMEGA) arrangements(n, p + 1, ups + 1, open + 1, w | 1u << p, out);
@@ -445,6 +463,9 @@ int main(int argc, char** argv) {
     build_tables();
     u64 total = base_[N], cells = total / 64 + 1; none_ = total;
     printf("omega=%d C=%d N=%d, at most %d cliques: %llu stored positions, %.1f GB\n", OMEGA, K + 1, N, PEAKS, (unsigned long long)total, total / 8e9); fflush(stdout);
+    if (!file.empty() && !room_for_saves(file, cells * 8 + (64 << 20))) {
+        fprintf(stderr, "no room for the saves: %s needs 2 x %.1f GB. Choose another place for state=, or leave it out\n", file.c_str(), cells * 8 / 1e9); return 2;
+    }
     bits = bit_array(total);
     for (int n = K; n < N; n++) arrangements(n, 0, 0, 0, 0, words);
     // larger boards first: they are the slowest, and most of the work starts there
