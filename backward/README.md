@@ -1,6 +1,7 @@
 # Backward solvers
 
-Can Builder force 9 colours with cliques of 5? He loses on boards 8 to 13, so the next board is 14.
+Can Builder force 9 colours with cliques of 5? He loses on boards 8 to 13, and on board 14 if he keeps at most 6 maximal
+cliques. Larger boards are open.
 
 Written by Claude on 27 and 28 December 2026. Nobody else has reviewed these programs, and they use no
 code from `rust/` or `cxx/`. They write no files unless you ask with `state=` or `strategy=`.
@@ -15,32 +16,42 @@ Boards 12 and 13 had no closing check.
 
 `wide.cpp`, which works in rounds, gave the same two counts.
 
-## Board 14 with at most 6 cliques side by side, in tmux
+## Next run: climbing from board 12, in tmux
 
-The full board 14 needs 508 GiB. If Builder only keeps boards with at most 6 cliques side by side, it is 70 GiB.
+Board 14 with at most 6 maximal cliques is lost too (28 December, 11 h 37 min on 72 threads). `climb.cpp`
+goes another way. It solves a board completely, searches forward from small lost positions into the
+known wins on boards of up to 15 intervals, spreads what it finds backwards, and repeats.
 
-    free -g                                 # at least 80 GiB must be available
-    SAVE=/path/to/folder                    # with 141 GiB free, not the home folder
-    df -h $SAVE
-    tmux new -s b14
-    nice -n 19 ./big 5 9 14 $(nproc) peaks=6 count state=$SAVE/b14.bin every=120 2>&1 | tee -a $SAVE/b14.log
+    ./climb 4 7 6 $(nproc) top=12 roots=5-5 nodes=2000 rounds=3    # 2 core minutes, must end with: Builder WINS
 
-A new tmux session may not know `SAVE`, so set it again inside. Detach with Ctrl-b d, come back with
-`tmux attach -t b14`.
+    tmux new -s c12
+    mkdir -p /tmp/$USER-c12
+    nice -n 19 ./climb 5 9 12 $(nproc) rounds=8 2>&1 | tee -a /tmp/$USER-c12/c12.log
 
-- Time: a rough guess of 1 to 2 days on 72 threads. Board 13 took 7 h 53 min there.
-- It prints a line and saves every 2 hours (`every=MINUTES`). The same command goes on after an interruption.
-- It stops at once if there is no room for two saves. Without a place for them, leave out `state=` and
-  write the log elsewhere. An interruption then loses everything.
-- `Builder WINS` settles the question at 9: fewer positions only make it harder for Builder. The program writes no
-  strategy, so a strategy file still has to be extracted and passed to `strategy_check`.
-- `Builder LOSES` only covers a Builder who keeps to 6 cliques. It does not decide board 14.
+- Memory: 1.7 GiB plus 16 MiB per thread. It writes nothing but the log, and it cannot resume.
+- Time: a rough guess of 2 to 4 hours on 72 threads. It has only been run on 2 and 4 threads.
+- After every round it prints the won positions by number of intervals. Complete boards, for comparison:
+
+| Board | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|
+| 11 | 0 | 0 | 53 | 1,882 | 42,899 | 850,201 |
+| 12 | 0 | 3 | 253 | 6,313 | 118,105 | 2,100,195 |
+| 13 | 5 | 99 | 1,698 | 27,181 | 419,351 | 6,579,386 |
+| 14, at most 6 cliques | 2 | 38 | 685 | 11,609 | 182,269 | 2,639,664 |
+
+- If it passes the row of board 13 and keeps growing, `./climb 5 9 13 $(nproc)` is the next step: 29 GiB,
+  about 8 hours to solve board 13 again, and then hours per round.
+- `RESULT: Builder WINS` settles the question at 9. The program writes no strategy, so one still has to be
+  extracted and passed to `strategy_check`. `no win found` proves nothing.
+
+Tests: from board 10, which is lost, it finds the known win for 10 colours with cliques of 6. From
+board 11 with cliques of 5, all 605,493 small wins found with a search up to board 12 are in the complete set of board 12.
 
 ## Arguments of big
 
     ./big <largest clique> <colours> <board> <threads> [peaks=P] [check] [count] [state=FILE] [every=MINUTES]
 
-- `peaks=P`: only keep boards with at most P cliques side by side. Board 14 needs 205 GiB with `peaks=7`
+- `peaks=P`: only keep boards with at most P maximal cliques. Board 14 needs 205 GiB with `peaks=7`
   and 367 GiB with `peaks=8`.
 - `check`: after a loss, test every position that is not marked as won. This proves the loss, and takes much longer.
 - `count`: print the won positions per number of intervals.
