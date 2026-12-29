@@ -29,7 +29,7 @@
 #include <vector>
 using u128 = unsigned __int128; using u64 = uint64_t; using i64 = int64_t; using u32 = uint32_t; using i32 = int32_t; using u16 = uint16_t; using i16 = int16_t; using u8 = uint8_t; using i8 = int8_t;
 static constexpr int MAXW = 8, MAXK = 13, MAXM = 28, NONE = 99;
-static int W, K, M, THREADS = 1, SA = 1, SB = 0, SMAX, CTX, WO, WC;       // clique size, colours, letters, threads, size = SA * end points + SB * intervals <= SMAX
+static int W, K, M, THREADS = 1, SA = 1, SB = 0, SMAX, CTX, WO, WC, WL;   // clique size, colours, letters, threads, size = SA * end points + SB * intervals <= SMAX; size of an open interval at the left cut, of a left end, of a right end, of the larger one
 static inline u32 below(int i) { return (1u << i) - 1; }
 static double now() { static auto t0 = std::chrono::steady_clock::now(); return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
 static void die(const char* s) { fprintf(stderr, "%s\n", s); exit(2); }
@@ -252,7 +252,7 @@ INL static u32 some(R_<16> a, R_<16> b) { return _mm256_test_epi16_mask((__m256i
 template <int L> struct Sets { R_<L> alive, done, dx, la, na, nd; };      // for every letter: colours with a window that can go on like this, that is complete, that is complete and starts later than the left cut; with one from the left cut that can go on; with a new one that can go on, that is complete
 struct Node { alignas(32) u16 done[16], dx[16], nd[16]; };
 struct Tables { alignas(64) u8 pair[4][64], four[2][64]; alignas(32) u16 nat[16], down[16], up[16], one[17][16]; alignas(16) u8 nat8[16], pick8[8][16]; alignas(32) u16 A[MAXW + 1][16], B[MAXW + 1][16], AB[MAXW + 1][16], G[MAXW + 1][MAXK + 2][16], H[MAXW + 1][MAXK + 2][16], I[MAXW + 1][MAXK + 2][16];
-    Tables() {
+    __attribute__((optimize("O1"))) Tables() {                // g++ 15.2 with -O3 writes to wrong addresses in these loops
         for (int p = 0; p < 4; p++) for (int i = 0; i < 64; i++) pair[p][i] = 4 * p + (i >= 32) * 2 + (i & 1); for (int p = 0; p < 2; p++) for (int i = 0; i < 64; i++) four[p][i] = 8 * p + (i >> 4) * 2 + (i & 1);
         for (int r = 0; r < 16; r++) nat[r] = r / 2 + (r & 1) * 8, down[r] = (r + 15) & 15, up[r] = (r + 1) & 15; for (int i = 0; i <= 16; i++) for (int r = 0; r < 16; r++) one[i][r] = i == r; for (int r = 0; r < 8; r++) for (int b = 0; b < 2; b++) { nat8[2 * r + b] = 2 * (r / 2 + (r & 1) * 4) + b; for (int a = 0; a < 8; a++) pick8[a][2 * r + b] = 2 * a + b; }
         for (int h = 0; h <= MAXW; h++) for (int r = 0; r < 16; r++) { const int at = h + r - 1; A[h][r] = r ? ~below(at + 1) : 0xffff; B[h][r] = r ? below(at) : 0; AB[h][r] = A[h][r] | B[h][r]; for (int k = 0; k <= MAXK + 1; k++) { const bool x = r && at >= k; G[h][k][r] = x ? below(at) | BARE : 0xffff; H[h][k][r] = x ? ~below(at + 1) & ~BARE : 0; I[h][k][r] = x ? 1u << at : 0; } }
@@ -316,10 +316,10 @@ struct alignas(64) Walk {
     template <bool OPEN> static bool init(Pos& P, int p, Next& x) {
         const int hb = P.hb, left = SMAX - P.size; x.may = 0; x.isnew = P.ub - hb + 1; x.a = P.k - hb + 1; x.fresh = K - P.ub; x.first = OPEN && !P.hold; x.closable = false; x.tight = false; int ro, rc; const u32 opens = below(x.isnew + (x.fresh > 0)) & ~1u;
         if (OPEN) {
-            if (left < WC * P.hold) return false; if (P.len < M) { if (!x.first && left >= WC) x.may |= 1; if (left >= WO + WC * P.hold && hb + 1 < W && P.n < CAP) x.may |= opens; } x.closable = x.first; ro = left - WO + WC; rc = x.first && WC ? std::min(left, p) : left;
+            if (left < WC * P.hold) return false; if (P.len < M) { if (!x.first && left >= WC) x.may |= 1; if (left >= WO + WC * P.hold && hb + 1 < W && P.n < CAP) x.may |= opens; } x.closable = x.first; ro = left - WO + WC; rc = x.first ? std::min(left, p * WL) : left;
             x.lo = ro < LEAST ? std::max(0, std::min({W - 2 - P.k, (left - WO) / WO, CAP - P.n - 1})) : 99; x.lc = rc < LEAST ? std::max(0, std::min({W - 1 - P.k, (left - WC) / WO, CAP - P.n})) : 99; x.tight = x.lo < 99 || x.lc < 99;
         } else {
-            if (P.after < p && P.len < M) { if (hb && left >= WC) x.may |= 1; if (left >= WO && hb < W && P.n < CAP) x.may |= opens; } ro = left - WO; rc = left - WC; if (WC) ro = std::min(ro, p - P.after - 1), rc = std::min(rc, p - P.after - 1);
+            if (P.after < p && P.len < M) { if (hb && left >= WC) x.may |= 1; if (left >= WO && hb < W && P.n < CAP) x.may |= opens; } ro = left - WO; rc = left - WC; const int more = (p - P.after - 1) * WL; ro = std::min(ro, more); rc = std::min(rc, more);
         }
         P.ro = ro; P.rc = rc; return x.may || x.closable;
     }
@@ -423,10 +423,10 @@ template <bool OPEN> struct Next {
     bool init(Pos& P, int p) {
         const int hb = P.hb, left = SMAX - P.size; isnew = P.ub - hb + 1; a = P.k - hb + 1; fresh = K - P.ub; first = OPEN && !P.hold; int ro, rc; const u32 opens = below(isnew + (fresh > 0)) & ~1u;
         if (OPEN) {
-            if (left < WC * P.hold) return false; if (P.len < M) { if (!first && left >= WC) may |= 1; if (left >= WO + WC * P.hold && hb + 1 < W && P.n < CAP) may |= opens; } closable = first; ro = left - WO + WC; rc = first && WC ? std::min(left, p) : left;
+            if (left < WC * P.hold) return false; if (P.len < M) { if (!first && left >= WC) may |= 1; if (left >= WO + WC * P.hold && hb + 1 < W && P.n < CAP) may |= opens; } closable = first; ro = left - WO + WC; rc = first ? std::min(left, p * WL) : left;
             so = ro < LEAST; sc = rc < LEAST; lo = std::max(0, std::min({W - 2 - P.k, (left - WO) / WO, CAP - P.n - 1})); lc = std::max(0, std::min({W - 1 - P.k, (left - WC) / WO, CAP - P.n})); if (so || sc) std::fill(miss, miss + W, 0);
         } else {
-            if (P.after < p && P.len < M) { if (hb && left >= WC) may |= 1; if (left >= WO && hb < W && P.n < CAP) may |= opens; } ro = left - WO; rc = left - WC; if (WC) ro = std::min(ro, p - P.after - 1), rc = std::min(rc, p - P.after - 1);
+            if (P.after < p && P.len < M) { if (hb && left >= WC) may |= 1; if (left >= WO && hb < W && P.n < CAP) may |= opens; } ro = left - WO; rc = left - WC; const int more = (p - P.after - 1) * WL; ro = std::min(ro, more); rc = std::min(rc, more);
         }
         P.ro = ro; P.rc = rc; room = rooms(ro, rc); return may || closable;
     }
@@ -659,7 +659,7 @@ static void save(const char* f) {
     FILE* o = fopen(f, "wb"); if (!o) { printf("cannot write %s\n", f); return; } u64 h[8] = {(u64)W, (u64)K, (u64)M, (u64)SA, (u64)SB, (u64)SMAX, 99, s.n}; bool ok = fwrite(h, 8, 8, o) == 8 && fwrite(s.p, 8, s.n, o) == s.n; ok = !fclose(o) && ok; printf("%s: %zu windows%s\n", f, s.n, ok ? "" : ", FAILED");
 }
 static void setup(int smax) {
-    SMAX = smax; CTX = SB; WC = SA; WO = SA + SB; M = 0; for (int o = 0; o < W; o++) for (int r = 0; r < W; r++) for (int up = 0; up <= 60; up++) { int down = o + up - r; if (down >= 0 && CTX * o + WO * up + WC * down <= SMAX) M = std::max(M, up + down); } if (M > MAXM) die("windows too long");
+    SMAX = smax; CTX = SB; WC = SA; WO = SA + SB; WL = std::max(WO, WC); M = 0; for (int o = 0; o < W; o++) for (int r = 0; r < W; r++) for (int up = 0; up <= 60; up++) { int down = o + up - r; if (down >= 0 && CTX * o + WO * up + WC * down <= SMAX) M = std::max(M, up + down); } if (M > MAXM) die("windows too long");
 }
 static size_t resident() { FILE* f = fopen("/proc/self/statm", "r"); long a = 0, b = 0; if (f) { if (fscanf(f, "%ld %ld", &a, &b) != 2) b = 0; fclose(f); } return (size_t)b * sysconf(_SC_PAGESIZE); }
 static double peak() { struct rusage r; getrusage(RUSAGE_SELF, &r); return r.ru_maxrss * 1024e-9; }

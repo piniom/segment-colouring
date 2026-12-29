@@ -4,9 +4,12 @@ Same question, same rules and same answers as `win3.cpp` (branch `claude/project
 Written by Claude, 29 December 2026. **Not reviewed by a person.**
 
 ```bash
-g++ -O3 -march=native -std=c++17 -pthread tree.cpp -o tree
+g++ -O2 -march=native -std=c++17 -pthread tree.cpp -o tree
 ./tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [first=G,G,..] [load=FILE] [save=FILE] [order=FILE] [log=0/1/2] [check=1] [numa=1]
 ```
+
+`-O3` gives no more speed. g++ 15.2 with `-O3` translates one loop wrongly (the first version crashed at once on such a machine); the program now
+keeps that loop away from the optimiser, and all tests pass with g++ 13.3 and 15.2, `-O2` and `-O3`.
 
 - `from=S0`: do size S0 first, then go up one by one. Use it for all large limits (`from=8`); it is faster and needs less memory.
 - `most=N`: at most N intervals on the board, together with `ends=` or `size=`. `ends=2(N-1) most=N` is the same as `board=N`; smaller `ends=` ask for less.
@@ -20,13 +23,24 @@ g++ -O3 -march=native -std=c++17 -pthread tree.cpp -o tree
 
 The search part has two versions with the same steps: one for processors with AVX-512 (F, BW, DQ, VL), one for all others with AVX2 and BMI2.
 
-## Cliques of 5, 9 colours in one go
+## Cliques of 5, 9 colours
+
+Builder forces 9 colours with cliques of 5, and the smallest board on which he can do it has exactly 14 intervals.
 
 ```bash
-./tree 5 9 4 ends=20 from=8 order=o20.ord       # Builder WINS: 346 seconds, 3.1 GB on 4 cores
-./proof2 o20.ord 5_9.strategy 4                 # 3 minutes, 4 GB: 7,366,479 positions, at most 15 intervals on the board
-python3 check_strategy.py 5_9.strategy          # correct
+./tree 5 9 4 ends=20 from=8 most=14 order=o14.ord     # Builder WINS: 387 seconds, 2.0 GB on 4 cores
+./proof2 o14.ord 5_9_board14.strategy 4               # 2.5 minutes, 4 GB
+strategy_check 5_9_board14.strategy                   # Strategy is correct.
+python3 check_strategy.py 5_9_board14.strategy        # correct, at most 231 inserts, never more than 14 intervals, 6,872,327 positions
 ```
+
+- Without `most=14` the win comes out as well: 346 seconds, 3.1 GB, a strategy with 7,366,479 positions and at most 15 intervals. On the server tcs
+  (72 threads) the same command took 119 seconds.
+- 13 intervals are not enough: `tree 5 9 4 board=13 from=8` ends with LOSES. `backward/big.cpp` (branch `claude/project-thread-np94dt`), which goes over
+  whole boards and not over windows, found the same: 35,562,162,123 winning boards in both programs. One more pass over the stored windows
+  (`load=`, 12 seconds) finds nothing new. A closing check of that loss with `big.cpp` was started on tcs on 29 December and stopped before it ended,
+  so there is no result from it.
+- The strategy file is in the project files: `window-engine/5_9_board14.strategy.xz`.
 
 ## How it works
 
@@ -52,10 +66,15 @@ python3 check_strategy.py 5_9.strategy          # correct
 | `tree 5 9 4 ends=18 from=8` | LOSES | 7,810,985 | 27 s | |
 | `tree 5 9 4 ends=19 from=8` | LOSES | 25,985,624 | 160 s, 0.8 GB | |
 | `tree 5 9 4 ends=20 from=8` | WINS | | 346 s, 3.1 GB | |
+| `tree 5 9 4 ends=20 from=8 most=14` | WINS | | 387 s, 2.0 GB | |
 | `tree 5 9 4 board=12` | LOSES | 622,901 | 2 s | 29 s |
 | `tree 5 9 4 ends=22 from=8 most=12` | LOSES | 622,901 | 14 s | |
 | `tree 5 9 4 board=13 from=8` | LOSES | 17,164,416 | 335 s (version of 14:30) | 37 min |
 | `tree 7 12 4 ends=16 from=10` | LOSES | 577,696 | 0.7 s | 9.1 s |
+| `tree 6 11 4 ends=21 from=10` | LOSES | 25,631,759 | 21 s, 0.9 GB (3 threads) | |
+| `tree 6 11 4 ends=22 from=10` | LOSES | 156,602,306 | 140 s, 4.3 GB (3 threads) | |
+| `tree 5 9 4 size=2,-1,18` | LOSES | 26,135 | | |
+| `tree 8 13 4 size=2,-1,15` | LOSES | 240,884 | | |
 | `tree 4 7 1 ends=9` / `tree 6 10 1 ends=13` | WINS | | | |
 
 A closing pass over the set for ends=19 (`load=` the saved file, one walk over all boards) finds no further window: 24 s (version of 14:30).
