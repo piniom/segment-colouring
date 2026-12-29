@@ -443,6 +443,16 @@ struct alignas(64) Walk {
             X.root[o] = go(go, o, 0, 0);
         } X.fix();
     }
+    // all windows in which a colour comes back within d intervals (in the order of the beginnings), with a size of at most to
+    static void near_ones(int d, int to, Tree& X) {
+        X.clear(); std::unordered_map<u64, Res> known;
+        auto go = [&](auto&& self, int e, int h, int q, bool done, int left) -> Res {      // e = intervals of the left cut that are still open
+            if (done && !e && h < W) return EPS; if (left < WC * e) return NONE_; const u64 key = (((((u64)e * 16 + h) * 32 + q) * 2 + done) * 64) + left; const auto it = known.find(key); if (it != known.end()) return it->second;
+            Res r[16]; std::fill(r, r + 16, NONE_); if (h && left >= WC) r[0] = self(self, std::max(0, e - 1), h - 1, q + 1, done, left - WC);
+            if (h < W && left >= WO) { for (int j = 1; j <= q; j++) r[j] = self(self, e, h + 1, q - 1, done || h + j <= d, left - WO); if (h + q < K) r[q + 1] = self(self, e, h + 1, q, done, left - WO); }
+            return known[key] = make(q, r, 0); };
+        for (int o = 0; o < W; o++) X.root[o] = go(go, o, o, 0, false, to - CTX * o); X.fix();
+    }
 };
 static std::vector<Walk*> walk;
 // ---- leaves out all windows that contain a window of the tree F
@@ -579,7 +589,7 @@ static struct Turner {
     }
 } turner;
 // ---- a new store without what is not used any more
-static u64 live_words = 0; static std::vector<Tree> kept; static bool keep = false, narrow_file = false;      // the windows that every round found, if they are kept; the other half is from a file with places of 32 bits
+static u64 live_words = 0; static Tree given; static std::vector<Tree*> more_trees; static std::vector<Tree> kept; static bool keep = false, narrow_file = false;      // the windows that every round found, if they are kept; the other half is from a file with places of 32 bits; given = windows that count as won from the start; more_trees = other sets in use
 static void collect() {                                       // everything in use goes to the other half of the store
     static std::atomic<u64>* to = nullptr; if (!to) to = room<std::atomic<u64>>(store.WORDS * 4);      // the new place of a block (at half its old place); 0 = not moved, 1 = a thread is on it
     const u64* o8 = M8; const u32* o4 = M4; const int from = store.now_; const u64 used = store.top; int b = store.bits; while (b < store.most && store.blocks() > 3ull << b >> 3) b++; if (b > store.bits) store.table(b); else parallel([&](int th) { const u64 n = store.mask + 1, a = n * th / THREADS, b = n * (th + 1) / THREADS; memset((void*)(store.tab + a), 0, (b - a) * 8); }); store.use(from ^ 1); for (auto& m : store.mine) m.blocks = 0;
@@ -589,7 +599,7 @@ static void collect() {                                       // everything in u
         Res k[16]; int l[16], c = 0; for (u32 z = in; z; z &= z - 1) l[c++] = __builtin_ctz(z); in_turn(c, sh ? th % c : 0, sh, k, [&](int i, bool ask) { return self(self, Res{o8[at + i] & clear, o4[2 * at - 1 - i]}, next_q(q, l[i]), th, d + 1, ask); }); u64 w[16]; u32 t[16]; for (int i = 0; i < c; i++) w[i] = k[i].v, t[i] = k[i].p;
         const u64 p = store.block(c, w, t, th); f.store(p, std::memory_order_release); return moved(r.v, p);
     };
-    std::vector<Tree*> live{&T, &N}; for (auto& x : kept) live.push_back(&x); const int n = live.size() * W; std::vector<Res> out((size_t)n * THREADS); parallel([&](int th) { Res* o = &out[(size_t)n * th]; for (int a = 0; a < n; a += W) { const Tree* X = live[a / W]; in_turn(W, th % W, THREADS > 1, o + a, [&](int i, bool ask) { const Res r = X->root[i]; return r.none() || r.eps() ? r : go(go, r, 0, th, 0, ask); }); } });
+    std::vector<Tree*> live{&T, &N, &given}; live.insert(live.end(), more_trees.begin(), more_trees.end()); for (auto& x : kept) live.push_back(&x); const int n = live.size() * W; std::vector<Res> out((size_t)n * THREADS); parallel([&](int th) { Res* o = &out[(size_t)n * th]; for (int a = 0; a < n; a += W) { const Tree* X = live[a / W]; in_turn(W, th % W, THREADS > 1, o + a, [&](int i, bool ask) { const Res r = X->root[i]; return r.none() || r.eps() ? r : go(go, r, 0, th, 0, ask); }); } });
     for (int a = 0; a < n; a++) live[a / W]->root[a % W] = out[a]; for (Tree* X : live) X->fix(); live_words = store.top; madvise((void*)o8, used * 8, MADV_DONTNEED); madvise((void*)to, used * 4 + 8, MADV_DONTNEED); if (stop == FULL) die("out of room for the graph");
 }
 // ---- a file with everything: the windows of the last round, all others, those of every round (if kept), and the part of the store that they use
@@ -620,7 +630,7 @@ static double peak() { struct rusage r; getrusage(RUSAGE_SELF, &r);
 #endif
 }
 // ---- which windows does a win need? From the windows of all rounds: every window gets an insert after which every colour leads to a window of an earlier round. Windows that are
-// needed anyway cost nothing. Written as lines: round, letters, window, window with the insert Z; the last line is the empty board. strategy.cpp and write_proof.cpp (branch
+// needed anyway cost nothing. Written as lines: round, letters, window, window with the insert Z (or the word given, if it counts as won from the start); the last line is the empty board or the target. strategy.cpp and write_proof.cpp (branch
 // claude/project-thread-13r1gc) make a strategy file and a proof from it
 struct KeyHash { size_t operator()(u128 k) const { return mix((u64)k ^ mix((u64)(k >> 64))); } }; using Words = std::unordered_map<u128, std::array<i16, 3>, KeyHash>;      // window -> round, cuts of the insert
 static u128 same_as(const Word& w) { return std::min(encode(w), encode(mirror(w))); }      // a window and its mirror image have one entry
@@ -635,13 +645,22 @@ static int first_end(const Tree& A, const Word& f, const Cuts& c, int b) {
     return -1;
 }
 static bool covers(const Tree& A, const Word& w) { const Cuts c(w); return first_end(A, w, c, 0) >= 0; }
-static int make_plan(const char* file) {
+// a window as text, the way text() writes it: A[aBCA]bca = A is open at the left cut, then it ends, B, C and A begin and are open at the right cut
+static Word parse(const char* s) { Word w; bool in = false; for (; *s && *s != ']'; s++) if (*s == '[') in = true; else if (*s >= 'A' && *s <= 'Z') { if (in) w.a[w.m++] = *s - 'A'; else w.o++; } else if (in && *s >= 'a') w.a[w.m++] = -1; return w; }
+static Tree tree_of(const Word& w) {                          // the set with this window only
+    const u128 k = encode(w); std::vector<int> qs; int q = 0; for (int e = 0; e < w.m; e++) { qs.push_back(q); q = next_q(q, letter(k, e)); } Res x = EPS; for (int e = w.m - 1; e >= 0; e--) { Res r[16]; std::fill(r, r + 16, NONE_); r[letter(k, e)] = x; x = make(qs[e], r, 0); } Tree t; t.root[w.o] = x; t.fix(); return t; }
+static Tree both_ways(const Word& w) { Tree t = tree_of(w); join_trees(t, tree_of(mirror(w))); return t; }
+// f(window) for every window of a file, or for the one that is written there
+template <class F> static void each_window(const char* a, F f) { if (strchr(a, '[')) { f(parse(a)); return; } FILE* o = fopen(a, "r"); if (!o) die("a file with windows is missing"); char l[512]; while (fgets(l, 512, o)) if (strchr(l, '[')) f(parse(l)); fclose(o); }
+static int make_plan(const char* file, const char* target) {
+    static constexpr int GIVEN = 99;
     const int R = kept.size(); std::vector<Tree> upto(R + 1); std::vector<double> cost(R + 1, 0); u64 sum = 0; for (int i = 1; i <= R; i++) { upto[i] = upto[i - 1]; join_trees(upto[i], kept[i - 1]); memo.start(Memo::COUNT); sum += counter.all(kept[i - 1]); cost[i] = std::pow(2.0, 0.3 * std::log2(2.0 + sum)); }
-    std::vector<std::vector<u128>> todo(R + 2); Words plan; plan[0] = {(i16)(R + 1), -1, -1}; todo[R + 1].push_back(0); struct Job { u128 k; int gl, gr; std::vector<std::pair<u128, int>> need; }; double last = now();
+    std::vector<std::vector<u128>> todo(R + 2); Words plan; int R1 = R + 1; u128 aim = 0; if (target) { const Word w = parse(target); for (R1 = 1; R1 <= R; R1++) { const Cuts c(w); bool in = false; for (int b = 0; b <= w.m && !in; b++) in = first_end(upto[R1], w, c, b) >= 0; if (in) break; } if (R1 > R) { printf("%s does not win\n", target); return 1; } printf("%s wins in round %d of %d\n", target, R1, R); aim = same_as(w); }
+    plan[aim] = {(i16)R1, -1, -1}; todo[R1].push_back(aim); struct Job { u128 k; int gl, gr; std::vector<std::pair<u128, int>> need; }; double last = now();
     for (int B = R + 1; B >= 1; B--) for (size_t at = 0; at < todo[B].size();) {
         const size_t n = std::max<size_t>(1, std::min<size_t>((todo[B].size() - at) / 4, 4096)); std::vector<Job> job(n); std::atomic<int> bad{0}; for (size_t i = 0; i < n; i++) job[i] = {todo[B][at + i], -1, -1, {}}; at += n;
         tasks(n, [&](size_t i, int) {
-            Job& J = job[i]; const Word w = decode(J.k); const Cuts c(w); u32 used = 0; for (int j = 0; j < c.nn[w.m]; j++) used |= 1u << c.q[j]; double best = 1e300; const Tree& A = upto[B - 1];
+            Job& J = job[i]; const Word w = decode(J.k); const Cuts c(w); if (!given.empty() && first_end(given, w, c, 0) == w.m) { J.gl = GIVEN; return; } u32 used = 0; for (int j = 0; j < c.nn[w.m]; j++) used |= 1u << c.q[j]; double best = 1e300; const Tree& A = upto[B - 1];
             for (int gl = 0; gl <= w.m; gl++) for (int gr = gl; gr <= w.m && c.nn[gr] - c.cl[gr] < W; gr++) {
                 if (c.cl[gr] != c.nn[gl] && !(c.cl[gr] <= c.nn[gl] && c.cl[gr] >= c.nn[gl])) continue; u32 met = 0; for (int j = c.cl[gl]; j < c.nn[gr]; j++) met |= 1u << c.q[j]; u32 ids = used & ~met; if (used != below(K)) ids |= 1u << __builtin_ctz(~used);
                 struct Hit { int id, b, e; }; std::vector<Hit> hit; bool ok = true; for (u32 z = ids; z && ok; z &= z - 1) { const int id = __builtin_ctz(z); const Word f = with_insert(w, gl, gr, id); const Cuts d(f); ok = false; for (int b = 0; b <= gr + 1; b++) { int e = first_end(A, f, d, b); if (e < 0) continue; if (e == b) { if (b < f.m) e++; else continue; } if (e < gl + 1) continue; hit.push_back({id, b, e}); ok = true; } } if (!ok) continue;
@@ -651,19 +670,20 @@ static int make_plan(const char* file) {
                 if (sum < best) best = sum, J.gl = gl, J.gr = gr, J.need = need;
             }
             if (J.gl < 0) bad = 1; }, n < 8);
-        for (auto& J : job) { if (J.gl < 0) { printf("no insert for %s of round %d\n", text(decode(J.k)).c_str(), B); return 1; } auto& e = plan[J.k]; e[1] = J.gl; e[2] = J.gr; for (auto& [k, r] : J.need) if (plan.emplace(k, std::array<i16, 3>{(i16)r, -1, -1}).second) todo[r].push_back(k); }
+        for (auto& J : job) { if (J.gl < 0) { printf("no insert for %s of round %d\n", text(decode(J.k)).c_str(), B); return 1; } auto& e = plan[J.k]; e[1] = J.gl; e[2] = J.gr; if (J.gl == GIVEN) continue; for (auto& [k, r] : J.need) if (plan.emplace(k, std::array<i16, 3>{(i16)r, -1, -1}).second) todo[r].push_back(k); }
         if (now() > last + 20) { last = now(); printf("  plan: round %d, %zu windows\n", B, plan.size()); }
     }
-    FILE* o = fopen(file, "w"); if (!o) { printf("cannot write %s\n", file); return 1; } u64 by[MAXM + 3] = {}; for (int B = 1; B <= R + 1; B++) for (u128 k : todo[B]) { const Word w = decode(k); const auto& e = plan[k]; by[w.m]++; fprintf(o, "%d %d %s %s\n", B, w.m, text(w).c_str(), text(with_insert(w, e[1], e[2], 25)).c_str()); }
+    FILE* o = fopen(file, "w"); if (!o) { printf("cannot write %s\n", file); return 1; } u64 by[MAXM + 3] = {}; for (int B = 1; B <= R + 1; B++) for (u128 k : todo[B]) { const Word w = decode(k); const auto& e = plan[k]; by[w.m]++; if (e[1] == GIVEN) { fprintf(o, "%d %d %s given\n", B, w.m, text(w).c_str()); continue; } fprintf(o, "%d %d %s %s\n", B, w.m, text(w).c_str(), text(with_insert(w, e[1], e[2], 25)).c_str()); }
     const bool ok = !fclose(o); printf("%s: %zu windows are needed (up to mirror images)%s, %.0f s, by end points:", file, plan.size(), ok ? "" : ", FAILED", now()); for (int i = 0; i <= MAXM; i++) if (by[i]) printf(" %d:%llu", i, (unsigned long long)by[i]); printf("\n"); return ok ? 0 : 1;
 }
 // ---- rounds
+#ifndef GRAPH_LIB                                             // closer.cpp uses everything above
 int main(int argc, char** argv) {
-    if (argc < 5) { fprintf(stderr, "usage: graph <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [save=FILE] [resume=FILE] [keep=1] [list=FILE] [plan=FILE] [mem=GB] [free=GB] [hours=H] [log=0/1/2] [memo=B] [table=B]\n"); return 2; }
-    now(); W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); int last = 0, from = 0, logs = 1, mb = 25, tb = 25; double mem = 0, spare = 0.5, hours = 0; const char *savef = nullptr, *resume = nullptr, *listf = nullptr, *planf = nullptr;
+    if (argc < 5) { fprintf(stderr, "usage: graph <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [save=FILE] [resume=FILE] [keep=1] [list=FILE] [plan=FILE] [target=WINDOW] [won=WINDOW|FILE] [near=D] [mem=GB] [free=GB] [hours=H] [log=0/1/2] [memo=B] [table=B]\n"); return 2; }
+    now(); W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); int last = 0, from = 0, logs = 1, mb = 25, tb = 25; double mem = 0, spare = 0.5, hours = 0; const char *savef = nullptr, *resume = nullptr, *listf = nullptr, *planf = nullptr, *target = nullptr; int near_d = 0; std::vector<Word> won_;
     for (int i = 4; i < argc; i++) { const char* a = argv[i]; auto val = [&](const char* k) { size_t n = strlen(k); return strncmp(a, k, n) ? nullptr : a + n; }; const char* v;
         if ((v = val("board="))) SA = 0, SB = 1, last = atoi(v) - 1; else if ((v = val("ends="))) SA = 1, SB = 0, last = atoi(v); else if ((v = val("size="))) { if (sscanf(v, "%d,%d,%d", &SA, &SB, &last) != 3) die("size=A,B,S"); }
-        else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("save="))) savef = v; else if ((v = val("resume="))) resume = v; else if ((v = val("keep="))) keep = atoi(v); else if ((v = val("list="))) listf = v; else if ((v = val("plan="))) planf = v, keep = true; else if ((v = val("mem="))) mem = atof(v); else if ((v = val("free="))) spare = atof(v); else if ((v = val("hours="))) hours = atof(v);
+        else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("save="))) savef = v; else if ((v = val("resume="))) resume = v; else if ((v = val("keep="))) keep = atoi(v); else if ((v = val("list="))) listf = v; else if ((v = val("plan="))) planf = v, keep = true; else if ((v = val("target="))) target = v; else if ((v = val("won="))) each_window(v, [&](const Word& w) { won_.push_back(w); }); else if ((v = val("near="))) near_d = atoi(v); else if ((v = val("mem="))) mem = atof(v); else if ((v = val("free="))) spare = atof(v); else if ((v = val("hours="))) hours = atof(v);
         else if ((v = val("log="))) logs = atoi(v); else if ((v = val("memo="))) mb = atoi(v); else if ((v = val("table="))) tb = atoi(v); else if ((v = val("half="))) HALF = atoi(v); else { fprintf(stderr, "unknown option %s\n", a); return 2; } }
     if (W < 2 || W > MAXW || K < W || K > MAXK || THREADS < 1) die("sizes out of range"); setvbuf(stdout, nullptr, _IOLBF, 0); letters_for(K + 1); store.open(tb, 36); memo.open(mb); pool.open(THREADS); for (int i = 0; i < THREADS; i++) walk.push_back(new Walk), walk[i]->me = i, filter.push_back(new Filter), filter[i]->me = i; turner.open();
     setup(last); if (!from) from = last; bool won = false; int rounds = 0, r0 = 1; double tl[10] = {}, tz = 0; auto lap = [&](int i) { const double t = now(); if (i) tl[i] += t - tz; tz = t; }; double tw = 0, tu = 0, tc = 0, saved = 0; Stat total; auto big = [](u64 x) { return (unsigned long long)x; };
@@ -675,7 +695,7 @@ int main(int argc, char** argv) {
             rounds++; r0 = 1; const Tree T0 = T, N0 = N; const double t0 = now(); LEAST = std::min(T.least, N.least); LEASTNEW = N.least; memo.start(r == 1 ? Memo::FULL_WALK : Memo::WALK);
             std::vector<std::array<Res, MAXW + 1>> out(THREADS); parallel([&](int th) { walk[th]->run(r == 1, out[th].data()); }); Tree k; for (int o = 0; o < W; o++) k.root[o] = out[0][o]; k.fix(); Stat st; for (auto w : walk) st.add(w->st); total.add(st);
             const double t1 = now(); lap(0); without(k, T, false); without(k, N, false); lap(1); if (HALF && !k.empty() && !k.win()) { without(k, k, true); lap(2); Tree m; memo.start(Memo::MIRROR); turner.run(k, m); lap(3); join_trees(k, m); lap(4); }
-            if (r == 1) { Tree q; Walk::immediate(s == from && !resume ? 0 : s, s, q); without(q, T, false); join_trees(k, q); }
+            if (r == 1) { Tree q; Walk::immediate(s == from && !resume ? 0 : s, s, q); if (s == from && !resume && (near_d || !won_.empty())) { if (near_d) Walk::near_ones(near_d, s, given); for (auto& w : won_) join_trees(given, both_ways(w)); without(given, given, true); join_trees(q, given); without(q, q, true); } without(q, T, false); join_trees(k, q); }
             if (k.win() && !stop) { won = true; join_trees(T, N); if (keep) kept.push_back(k); N = k; break; }
             const bool any = !k.empty(); lap(5); without(k, k, true); lap(6); join_trees(T, N); lap(7); without(T, k, false); lap(8); N = k; const double t2 = now();
             if (stop == FULL) { T = T0; N = N0; stop = 0; printf("  size %d round %d: more room is needed (%llu blocks, %.1f GB), once more\n", s, r, big(store.blocks()), store.top * 8e-9); collect(); r0 = r; r--; continue; }
@@ -687,5 +707,6 @@ int main(int argc, char** argv) {
         if (logs && !won) { memo.start(Memo::COUNT); counter.nodes = 0; const u64 a = counter.all(T); printf("size %d: %llu windows, %llu nodes, %d rounds, %.2fs, peak %.2f GB\n", s, big(a), big(counter.nodes), rounds, now(), peak()); }
     }
     if (savef) save_state(savef, won ? SMAX : last + 1, won ? 0 : 1); if (won) T = N; memo.start(Memo::COUNT); counter.nodes = 0; const u64 n = counter.all(T); printf("Builder %s | %llu windows:", won ? "WINS" : "LOSES", big(n)); if (counter.nodes < 20000000) { const auto a = counter.by_length(T); for (int i = 0; i < MAXM + 2; i++) if (a[i]) printf(" %d:%llu", i, big(a[i])); }
-    printf(" | %llu nodes, %d rounds, %.2fs, peak %.2f GB: walk %.2f update %.2f collect %.2f (filter %.2f, itself %.2f, mirror %.2f, join %.2f | first %.2f, itself %.2f, join %.2f, filter %.2f) | asked %.4g, new %.4g + %.4g (open %.4g), beginnings %.4g\n", big(counter.nodes), rounds, now(), peak(), tw, tu, tc, tl[1], tl[2], tl[3], tl[4], tl[5], tl[6], tl[7], tl[8], (double)total.asked, (double)total.pre, (double)total.rec, (double)total.open, (double)total.made); if (listf) save(listf); if (planf && won) make_plan(planf); fflush(stdout); _exit(0);
+    printf(" | %llu nodes, %d rounds, %.2fs, peak %.2f GB: walk %.2f update %.2f collect %.2f (filter %.2f, itself %.2f, mirror %.2f, join %.2f | first %.2f, itself %.2f, join %.2f, filter %.2f) | asked %.4g, new %.4g + %.4g (open %.4g), beginnings %.4g\n", big(counter.nodes), rounds, now(), peak(), tw, tu, tc, tl[1], tl[2], tl[3], tl[4], tl[5], tl[6], tl[7], tl[8], (double)total.asked, (double)total.pre, (double)total.rec, (double)total.open, (double)total.made); if (listf) save(listf); if (planf && (won || target)) make_plan(planf, target); fflush(stdout); _exit(0);
 }
+#endif

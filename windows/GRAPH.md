@@ -42,6 +42,9 @@ up in steps of 1, because there are far fewer rounds. Use `from=` only to find o
 | `save=FILE`, `resume=FILE` | everything, written every 15 minutes, at a stop and at the end; goes on from there. The limit `ends=` can be larger than before |
 | `keep=1` | keeps the windows of every round, `plan=` sets it. They go into the file of `save=` too |
 | `plan=FILE` | after a win: the windows that are needed, in the format of `plan.cpp` |
+| `won=WINDOW` or `won=FILE` | these windows count as won from the start (a file has one per line). Written as in the plans: `A[aBCA]bca` = A is open at the left cut, it ends, then B, C and A begin and are open at the right cut. Mirror images are added |
+| `near=D` | every window in which a colour comes back within D intervals counts as won from the start |
+| `target=WINDOW` | with `plan=`: the proof for this window instead of the empty board. What counts as won from the start is marked `given` |
 | `list=FILE` | all smallest windows, in the file format of `win3.cpp` |
 | `log=0/1/2` | 2 = every round. Counting takes time in large runs |
 
@@ -53,6 +56,31 @@ From a plan to a strategy file or a proof, with the programs of branch `claude/p
 ./strategy 8_13.plan 8 13 4 8_13.strategy && ./check_strategy 8_13.strategy
 ./write_proof 8_13.plan 8 13 4 8_13.proof && ./check_proof 8_13.proof
 ```
+
+## Promises: what can the Algorithm avoid?
+
+With `won=` and `near=` the question becomes: can the Algorithm keep a promise for ever, or does Builder break it (or force the last colour)?
+Least `ends=` with which Builder breaks the promise "a colour does not come back within D intervals":
+
+| cliques, colours | D = 4 | D = 3 | D = 2 | D = 1 | no promise |
+|---|---|---|---|---|---|
+| 4, 7 | | | 6 | 9 | 9 |
+| 5, 9 | | 8 | 13 | 18 | 20 |
+| 6, 11 | 10 | 18 | not with 22 | not with 22 | not with 25 |
+
+One window can be enough. If `A[aBCA]bca` (an interval A, right after it a clique B C A) counts as won, Builder wins 6 11 with `ends=18`. So Builder can force
+11 colours with cliques of 6 if and only if he wins from this window. For 5 9 the windows of this kind are `A[aBCA]bca` (8), `A[aBA]ba` (14), `A[aA]a` (18).
+
+`closer.cpp` answers many such questions quickly. It adds windows to a closed list, closes it again and says whether the empty board falls:
+
+```bash
+g++ -O2 -march=native -std=c++17 -pthread closer.cpp -o closer
+./closer 6 11 4 ends=18 ask=windows.txt bad=falls.txt                 # every window for itself: holds or falls
+./closer 6 11 4 ends=18 ask=windows.txt bad=falls.txt add=1           # one after the other, those that hold stay in the list
+```
+
+`bad=` are windows that are known to fall. A question ends as soon as a part of one of them is won, so long ones help most. A question takes 2 to 50 ms with
+`ends=18` for most windows with 6 to 8 letters, seconds for the strongest ones. `close_again()` is the function for other programs.
 
 ## How it works
 
@@ -77,7 +105,8 @@ From a plan to a strategy file or a proof, with the programs of branch `claude/p
 
 - The numbers of 11 known questions (4 7, 5 9, 6 10, 7 12; `ends=` and `board=`), with 1, 4 and 72 threads, with g++ 13 and with g++ 15.2 `-O3 -march=skylake-avx512`; also with a table that gets full on the way.
 - 5 9 `ends=17`: the same 1,550,650 windows as `tree.cpp`, one by one. 6 11 `ends=22` after a stop and `resume=`: the same total.
-- 6 11 `ends=21`, 7 12 `ends=17` and 8 14 `ends=19`: the same numbers of every length as `tree.cpp`; 6 11 `ends=22`: the same total. What is larger is known only from this program.
+- 6 11 `ends=21`, 7 12 `ends=17` and 8 14 `ends=19`: the same numbers of every length as `tree.cpp`; 6 11 `ends=22`: the same total. What is larger is known only from this program: 6 11 is lost up to `ends=25` (563,614,505, 2,929,426,705 and 8,346,296,895 smallest windows with 23, 24 and 25; the last one took 24 minutes and 11.3 GB), 8 14 up to `ends=22`.
 - The wins 4 7 (`ends=9`), 6 10 (`ends=13`) and 8 13 (`ends=16`): `check_proof` and `check_strategy` accept what comes out of `plan=`.
+- `closer.cpp`: for all 199 windows of 6 11 with at most 5 letters the same answers as `graph.cpp` with `won=` (`ends=18`), and the same number of windows after 122 of them had been added one by one (`ends=16`).
 
 Limits: at most 28 letters in a window, cliques up to 10, 16 colours. The graph can have 2^36 words of 8 bytes with up to 14 colours, 2^32 with more.
