@@ -5,23 +5,26 @@ Can Builder force `C` colours with cliques of at most `omega`? Written by Claude
 ## Result: cliques of 5, 9 colours
 
 Builder forces 9 colours with cliques of 5 (found on 29 December 2026). First-Fit never needs more than 2 * 5 - 1 = 9, so 9 is
-the exact answer. The strategy has at most 15 intervals on the board, at most 189 inserts and 10,427,598 positions.
-`cxx/strategy_check` accepts the file (75 seconds) and so does `check_strategy.py` (5 minutes, 5 GB). Board 13 is a loss, so the
-smallest board that wins has 14 or 15 intervals. On 4 cores:
+the exact answer. The smallest board on which Builder wins has 14 intervals: 13 is a loss (full board, two different programs with the
+same counts), 14 is a win. On 4 cores:
 
 ```bash
-./tree 5 9 4 ends=20 from=8 order=o20.ord                     # Builder WINS: 6 minutes and 3 GB on 4 cores
-./proof2 o20.ord 5_9.strategy 4                               # 3 minutes, 4 GB
+./tree 5 9 4 ends=20 from=8 most=14 order=o20.ord             # Builder WINS: 6 minutes and 2 GB
+./proof2 o20.ord 5_9.strategy 4                               # 3 minutes, 4 GB: about 7 million positions, at most 14 intervals
 strategy_check 5_9.strategy && python3 check_strategy.py 5_9.strategy
 ```
 
-These commands give a strategy of 7,366,479 positions, with at most 15 intervals as well (run by the thread that wrote `tree.cpp`). The
-number of positions changes a little from run to run, because the threads find windows in another order.
+Three strategy files were made this way. `check_strategy.py` accepts all three (5 minutes, 5 GB), and `cxx/strategy_check` accepts the
+first and the last (about 75 seconds; the second was not given to it):
 
-The first strategy (10,427,598 positions) came from an older version of `tree.cpp`, which was killed for lack of memory at 12.6 GB after 475
-million windows. By then nearly everything was there. `pick` took the 865,014 windows with at most 14 end points from the order file, `win3
-5 9 4 ends=14 load=... letters=20 order=...` got from them to the empty board in one second, `join` put the two order files together, and
-`proof2` wrote the strategy (568,815 windows are needed).
+- 6,872,327 positions, at most 14 intervals on the board (`most=14`),
+- 7,366,479 positions, at most 15 intervals (without `most=`),
+- 10,427,598 positions, at most 15 intervals and 189 inserts. This was the first one. It came from an older version of `tree.cpp`, which was killed
+  for lack of memory at 12.6 GB after 475 million windows. By then nearly everything was there: `pick` took the 865,014 windows with at most
+  14 end points from the order file, `win3 5 9 4 ends=14 load=... letters=20 order=...` got from them to the empty board in one second,
+  `join` put the two order files together, and `proof2` wrote the strategy (568,815 windows are needed).
+
+The numbers change a little from run to run, because the threads find windows in another order.
 
 What happens: with 18 free end points the smallest winning windows have 7 end points, with 19 they have 6: `[AaBbAa]`, three
 separate intervals coloured A, B, A. With 20 the window `[AaAa]` wins, two separate intervals of the same colour, and from then on
@@ -116,7 +119,7 @@ Any faster version must give the same numbers of smallest windows (last line of 
 | `tree 5 9 4 ends=19 from=8` | LOSES, 5 min | 25,985,624 |
 | `win2 7 12 4 ends=13` / `14` / `15` / `16` | LOSES | 9,660 / 32,638 / 129,498 / 577,696 |
 | `tree 7 12 4 ends=17 from=8` / `18` / `19` | LOSES | 4,515,755 / 23,619,167 / 115,933,871 |
-| `tree 6 11 4 ends=17 from=8` / `18` / `19` / `20` / `21` | LOSES | 95,160 / 879,752 / 1,667,682 / 6,678,869 / 25,631,759 |
+| `tree 6 11 4 ends=17 from=8` / `18` / `19` / `20` / `21` / `22` | LOSES | 95,160 / 879,752 / 1,667,682 / 6,678,869 / 25,631,759 / 156,602,306 |
 | `tree 8 14 4 ends=17 from=8` / `18` / `19` | LOSES | 445,993 / 1,797,389 / 7,837,080 |
 | `win3 8 13 4 ends=13` / `14` / `15` / `16` | LOSES, LOSES, LOSES, WINS | 41,798 / 259,232 / 805,989 / - |
 | `win3 8 14 4 ends=16` | LOSES | 119,171 |
