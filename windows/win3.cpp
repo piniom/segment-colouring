@@ -337,7 +337,7 @@ struct Worker {
     }
     void put() {
         if (MULT < 99 || MINCOL) { int c[16] = {}, u = 0, m = 0; for (int i = 0; i < w.o; i++) c[i]++; for (int i = 0; i < w.m; i++) if (w.a[i] >= 0) c[(int)w.a[i]]++; for (int x : c) { u += x > 0; m = std::max(m, x); } if ((m > MULT || u < MINCOL) && size_of(w) >= FROMSIZE) return; }
-        Word r = canon(w); u64 k = rank_word(r); if (S_.has(k)) return; Word mm = mirror(r); u64 k2 = rank_word(mm); store(r, k); if (k2 != k) store(mm, k2);
+        Word r = canon(w); u64 k = rank_word(r); if (S_.has(k) || wins(r)) return; Word mm = mirror(r); u64 k2 = rank_word(mm); store(r, k); if (k2 != k) store(mm, k2);
     }
     static Word canon(const Word& a) { Word r = a; int nm[16], u = 0; std::fill(nm, nm + 16, -1); for (int i = 0; i < a.o; i++) nm[i] = u++; for (int i = 0; i < a.m; i++) if (a.a[i] >= 0) { int c = a.a[i]; if (nm[c] < 0) nm[c] = u++; r.a[i] = nm[c]; } return r; }
     void store(const Word& r, u64 k) {
