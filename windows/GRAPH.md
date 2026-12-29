@@ -7,8 +7,8 @@ sets of endings. `graph.cpp` stores every set of endings once and works on these
 
 ```bash
 g++ -O2 -march=native -std=c++17 -pthread graph.cpp -o graph          # needs a processor with AVX-512
-./graph 6 11 4 ends=22 from=10                                        # cliques of 6, 11 colours, 4 threads, at most 22 end points
-./graph 8 13 4 ends=16 from=10 plan=8_13.plan                         # a win, and the windows it needs
+./graph 6 11 4 ends=22                                                # cliques of 6, 11 colours, 4 threads, at most 22 end points
+./graph 8 13 4 ends=16 plan=8_13.plan                                 # a win, and the windows it needs
 ```
 
 ## Times
@@ -17,16 +17,17 @@ g++ -O2 -march=native -std=c++17 -pthread graph.cpp -o graph          # needs a 
 
 | question | smallest windows | `tree.cpp` | `graph.cpp` | memory |
 |---|---|---|---|---|
-| 5 9 `ends=17` | 1,550,650 | 4.0 s | 7.0 s | 0.9 GB |
-| 7 12 `ends=17` | 4,515,755 | 7.8 s | 8.4 s | 1.5 GB |
-| 6 11 `ends=21` | 25,631,759 | 15 s | 3.5 s | 1.5 GB |
-| 6 11 `ends=22` | 156,602,306 | 100 s | 21 s | 2.9 GB (`tree.cpp` 4.3) |
-| 8 14 `ends=20` | 34,786,469 | not run | 3.8 s | 1.5 GB |
-| 8 14 `ends=21` | 234,587,794 | not run | 48 s | 5.1 GB |
-| 8 14 `ends=22` | 1,473,822,566 | not run | 12 min with `log=2` | 7.5 GB |
+| 5 9 `ends=17` | 1,550,650 | 4.0 s | 4.6 s | 0.4 GB |
+| 7 12 `ends=17` | 4,515,755 | 8.1 s | 5.9 s | 0.5 GB |
+| 6 11 `ends=21` | 25,631,759 | 18 s | 2.2 s | 0.4 GB |
+| 6 11 `ends=22` | 156,602,306 | 100 s | 12 s | 1.1 GB (`tree.cpp` 4.3) |
+| 8 14 `ends=20` | 34,786,469 | not run | 1.7 s | 0.4 GB |
+| 8 14 `ends=21` | 234,587,794 | not run | 21 s | 1.0 GB |
 
-It gains most where many windows share their endings (cliques of 6 and 8), and more with every end point. For cliques of 5 `tree.cpp` is
-faster at these sizes.
+It gains most where many windows share their endings (cliques of 6 and 8), and more with every end point.
+
+**Start at the last limit.** Without `from=` the program works on the largest size at once. That is about twice as fast as `from=10`, which goes
+up in steps of 1, because there are far fewer rounds. Use `from=` only to find out the smallest limit with which Builder wins.
 
 ## Options
 
@@ -35,8 +36,8 @@ faster at these sizes.
 | `ends=M`, `board=N`, `size=A,B,S` | the limit, as in `tree.cpp` |
 | `from=S0` | first limit; the run goes up to the last one in steps of 1. Without it only the last one |
 | `most=N` | boards with at most N intervals after the insert |
-| `memo=B` | at most 2^B lines of 64 bytes for what is known already (25, that is 2 GB). Every round takes only what it needs. If it is too small, the answers stay right and the run gets slower |
-| `table=B` | 2^B entries of 8 bytes to find equal nodes (25). The run stops with "table of blocks full" if it is too small |
+| `memo=B` | at most 2^B lines of 64 bytes for what is known already (25, that is 2 GB). It grows as it is needed. A line holds up to 8 answers. If 2^B is too small, the answers stay right and the run gets slower |
+| `table=B` | 2^B entries of 8 bytes to find equal nodes, at the start (25). The table grows by itself; a round in which it gets full is done again |
 | `mem=GB`, `free=GB`, `hours=H` | stops when the program takes more than that, when the machine has less than that left (0.5 GB), or after this time. With `save=` nothing is lost but the round it was in |
 | `save=FILE`, `resume=FILE` | everything, written every 15 minutes, at a stop and at the end; goes on from there. The limit `ends=` can be larger than before |
 | `keep=1` | keeps the windows of every round, `plan=` sets it. They go into the file of `save=` too |
@@ -73,7 +74,7 @@ From a plan to a strategy file or a proof, with the programs of branch `claude/p
 
 - The numbers of 11 known questions (4 7, 5 9, 6 10, 7 12; `ends=` and `board=`), with 1 to 4 threads, with g++ 13 and with g++ 15.2 `-O3 -march=skylake-avx512`.
 - 5 9 `ends=17`: the same 1,550,650 windows as `tree.cpp`, one by one, also after a stop and `resume=`.
-- 6 11 up to 22, 7 12 up to 17 and 8 14 up to 19: the same numbers of every length as `tree.cpp`. 8 14 from 20 on is known only from this program.
+- 6 11 `ends=21`, 7 12 `ends=17` and 8 14 `ends=19`: the same numbers of every length as `tree.cpp`; 6 11 `ends=22`: the same total. What is larger is known only from this program.
 - The wins 4 7 (`ends=9`), 6 10 (`ends=13`) and 8 13 (`ends=16`): `check_proof` and `check_strategy` accept what comes out of `plan=`.
 
-Limits: at most 28 letters in a window, cliques up to 10, 16 colours, 2^32 words of 8 bytes for the graph.
+Limits: at most 28 letters in a window, cliques up to 10, 16 colours. The graph can have 2^36 words of 8 bytes with up to 14 colours, 2^32 with more.
