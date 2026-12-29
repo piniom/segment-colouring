@@ -27,3 +27,19 @@ The size of a window is the sum, over its inner walls, of the sizes of the two g
 Windows grow about 2.1 times and time about 2.8 times with every unit of size.
 
 `out=FILE` is written after every round: round, number of groups n, the rooms s_0 ... s_n (0 = closed end, w = open), then the groups as bit masks of colours.
+
+# ptop.cpp: is one row won? Search from the top
+
+Closed rows only (every inner wall is used, so every move costs room and the game is finite). `ptop` starts with one row, for example `A4B4A4B4A4B` (groups A, B, A, ... with room 4 between them), and looks for a win within 1, 2, 3, ... further intervals. A branch ends as soon as the row contains a known win: from a file of `rows.cpp` (`load=`), or a lemma that the search found itself (the groups and rooms that a proof used). Builder keeps every colour in groups of one parity (odd or even place); of the 4,993 closed windows of `./rows 5 8 26` 4,930 have this form. With `free` he may do anything.
+
+    g++ -O2 -march=native -std=c++17 -pthread ptop.cpp -o ptop
+    ./ptop 5 A4B4A4B4A4B4A4B4A4B load=rows_5_28.txt reach=1 threads=4 table=28 depth=11
+
+`reach=K`: only walls at most K away from the part already played (K = 1 gave the same results as all walls on every row with cliques of 4; "no" is then no proof of a loss). `table=T`: 2^T places of 8 bytes. "no" at depth d: no win within d further intervals.
+
+| command | result |
+|---|---|
+| `./ptop 3 A2B2A` | WON at depth 3 |
+| `./ptop 4 A3B3A3B` | WON at depth 7 |
+| `./ptop 5 A3BC3A3BC3A3BC` | WON at depth 8 |
+| the line above with depth=11 | no, 9,550,895 nodes at depth 11, 36 s with 4 threads (number of nodes changes a little from run to run) |
