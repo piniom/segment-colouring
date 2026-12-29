@@ -2,6 +2,36 @@
 
 Can Builder force `C` colours with cliques of at most `omega`? Written by Claude, 29 December 2026. **Not reviewed by a person.**
 
+## Result: cliques of 5, 9 colours
+
+Builder forces 9 colours with cliques of 5 (found on 29 December 2026). First-Fit never needs more than 2 * 5 - 1 = 9, so 9 is
+the exact answer. The strategy has at most 15 intervals on the board, at most 189 inserts and 10,427,598 positions.
+`cxx/strategy_check` accepts the file (75 seconds) and so does `check_strategy.py` (5 minutes, 5 GB). Board 13 is a loss, so the
+smallest board that wins has 14 or 15 intervals.
+
+On a machine with enough memory (more than 13 GB, how much more is not measured) these commands should do everything:
+
+```bash
+./tree 5 9 <threads> ends=20 from=8 order=o20.ord log=1       # must end with "Builder WINS"
+./proof2 o20.ord 5_9.strategy <threads>
+strategy_check 5_9.strategy && python3 check_strategy.py 5_9.strategy
+```
+
+The result was found on 4 cores with 15 GB, where the first command is killed for lack of memory after about 475 million windows (20
+minutes). By then nearly everything is there, so the last steps can be done with the small windows alone:
+
+```bash
+./tree 5 9 4 ends=20 from=8 order=o20.ord log=1               # killed, o20.ord stays
+./pick o20.ord 5 8 20 14 p14.win                              # only windows with at most 14 end points: 865,014
+./win3 5 9 4 ends=14 load=p14.win slots=23 words=23 letters=20 order=oB.ord     # Builder WINS, 1 second
+./join full.ord 5 8 20 o20.ord oB.ord
+./proof2 full.ord 5_9.strategy 4 0.3 5_9.plan                 # 568,815 windows are needed; 5 minutes, 8 GB
+```
+
+What happens: with 18 free end points the smallest winning windows have 7 end points, with 19 they have 6: `[AaBbAa]`, three
+separate intervals coloured A, B, A. With 20 the window `[AaAa]` wins, two separate intervals of the same colour, and from then on
+nearly everything wins.
+
 ## Result: cliques of 8, 13 colours
 
 Builder forces 13 colours with cliques of 8 (found on 29 December 2026; 12 = 3/2 * 8 was the known bound, and board 13 is a loss).
@@ -34,16 +64,20 @@ stored window. The size of a window is `A * (end points inside) + B * (intervals
 
 | file | what it does |
 |---|---|
-| `win3.cpp` | the solver to use: cheaper closing passes, saves and restarts |
+| `tree.cpp` | the fastest solver, the one to use: same options and files, 10 to 15 times as fast as `win3`. See `TREE.md` |
+| `win3.cpp` | the solver before it: cheaper closing passes, saves and restarts |
 | `win2.cpp` | the version before it. The other tools include this one; they read the files of both |
 | `count.cpp` | counts the positions with few intervals that win because of a file of windows, to compare with the older solvers |
 | `front.cpp` | share of all windows with m end points that win |
 | `proof.cpp` | turns a win into a strategy file in the format of `cxx/README.md` |
+| `proof2.cpp` | the same for very large order files: 15 bytes per window instead of 40, several threads, can also write the list of needed windows |
+| `peek.cpp` | shows the small windows of an order file, also while it is being written |
+| `pick.cpp`, `join.cpp` | the small windows of an order file as a file for `load=`; several order files as one |
 | `check_strategy.py` | separate checker for strategy files |
 | `dump.cpp` | windows as text: `AB[aCb]c` = A and B open at the left cut, C open at the right cut |
 
 ```bash
-for f in win2 win3 count front proof dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
+for f in tree win2 win3 count front proof proof2 peek pick join dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
 ./win2 <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [passes=P] [slots=lg] [words=lg] [save=FILE] [order=FILE] [log=seconds]
 ```
 
@@ -84,7 +118,9 @@ Any faster version must give the same numbers of smallest windows (last line of 
 | `win3 5 9 4 ends=18 slots=25 words=25` | LOSES, 6 min | 7,810,985 = 7:2 8:27 9:58 10:349 11:1796 12:5798 13:24140 14:80909 15:219132 16:797969 17:1691428 18:4989377 |
 | `win2 5 9 4 board=10` / `11` / `12` | LOSES | 78 / 35,071 / 622,901 (30 s) |
 | `win3 5 9 4 board=13 slots=26 words=26` | LOSES, 37 min | 17,164,416 |
+| `tree 5 9 4 ends=19 from=8` | LOSES, 5 min | 25,985,624 |
 | `win2 7 12 4 ends=13` / `14` / `15` / `16` | LOSES | 9,660 / 32,638 / 129,498 / 577,696 |
+| `tree 7 12 4 ends=17 from=8` / `18` | LOSES | 4,515,755 / 23,619,167 |
 | `win3 8 13 4 ends=13` / `14` / `15` / `16` | LOSES, LOSES, LOSES, WINS | 41,798 / 259,232 / 805,989 / - |
 | `win3 8 14 4 ends=16` | LOSES | 119,171 |
 
@@ -110,12 +146,12 @@ Measured on `5 9 ends=16` and `ends=17`, one pass over all windows:
 
 ## Growth, cliques of 5 with 9 colours
 
-| end points | 12 | 13 | 14 | 15 | 16 | 17 | 18 |
-|---|---|---|---|---|---|---|---|
-| smallest windows | 632 | 4,274 | 27,319 | 85,516 | 405,623 | 1,550,650 | 7,810,985 |
-| share of all windows with 12 end points that win | 0.37% | 0.71% | 0.78% | 0.85% | 1.23% | 1.47% | 1.93% |
+| end points | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 |
+|---|---|---|---|---|---|---|---|---|
+| smallest windows | 632 | 4,274 | 27,319 | 85,516 | 405,623 | 1,550,650 | 7,810,985 | 25,985,624 |
+| share of all windows with 12 end points that win | 0.37% | 0.71% | 0.78% | 0.85% | 1.23% | 1.47% | 1.93% | 3.21% |
 
-All of these are losses for Builder. From 17 on the number of windows grows by 4 to 5 per step.
+All of these are losses for Builder; 20 is the win. From 17 on the number of windows grows by 3 to 5 per step.
 
 ## Forward search (work in progress)
 
