@@ -26,10 +26,10 @@ def parse(text):
 
 
 def key(lefts, colours, front, back):
-    """The same position for every naming of the colours and for its mirror image."""
+    """The same position for every naming of the colours and for its mirror image, as a short byte string."""
     def one(lefts, colours, front, back):
         names = {}
-        return (tuple(lefts), tuple(names.setdefault(c, len(names)) for c in colours), front, back)
+        return bytes([front, back, *lefts, *(names.setdefault(c, len(names)) for c in colours)])
     n = len(lefts)
     return min(one(lefts, colours, front, back),
                one([not e for e in reversed(lefts)], colours[::-1], n - back, n - front))
@@ -71,21 +71,21 @@ def results(position, move, w, limit):
 
 
 def check(name):
-    lines = [line.split() for line in open(name) if line.strip() and line[0] not in "#;"]
-    w, goal = map(int, lines[0])
+    lines = (line for line in open(name) if line.strip() and line[0] not in "#;")
+    w, goal = map(int, next(lines).split())
     moves = {}
-    for text, *move in lines[1:]:
-        position = parse(text)
-        moves.setdefault(key(*position), (position, move))
+    for line in lines:
+        moves.setdefault(key(*parse(line.split()[0])), line.strip().encode())
     start = key([], [], 0, 0)
     assert start in moves, "the empty board is missing"
     # depth-first walk from the empty board; "open" positions are on the current line of play
-    depth, stack, largest = {}, [(start, None)], 0
+    depth, stack, largest, inserts = {}, [(start, None)], 0, 0
     todo = {}
     while stack:
         at = stack[-1][0]
         if at not in todo:
-            position, move = moves[at]
+            text, *move = moves[at].decode().split()
+            position = parse(text)
             todo[at] = [key(*p) for p in results(position, move, w, goal - 1)]
             for p in todo[at]:
                 assert p in moves, "no move for a position that follows %s %s" % (at, move)
@@ -98,11 +98,11 @@ def check(name):
                 break
             assert depth[p] is not None, "play can go round in a circle"
         else:
-            insert = len(moves[at][1]) == 2
+            insert = len(moves[at].split()) == 3
+            inserts += insert
             depth[at] = insert + max((depth[p] for p in todo[at]), default=0)
             stack.pop()
             todo[at] = ()
-    inserts = sum(len(moves[p][1]) == 2 for p in depth)
     print("%s: correct. Builder forces %d colours with cliques of %d in at most %d inserts, never more than %d "
           "intervals on the board. %d positions are used (%d inserts, %d drops), %d are in the file."
           % (name, goal, w, depth[start], largest, len(depth), inserts, len(depth) - inserts, len(moves)))
