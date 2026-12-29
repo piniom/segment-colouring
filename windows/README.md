@@ -23,7 +23,8 @@ stored window. The size of a window is `A * (end points inside) + B * (intervals
 
 | file | what it does |
 |---|---|
-| `win2.cpp` | the solver |
+| `win3.cpp` | the solver to use: cheaper closing passes, saves and restarts |
+| `win2.cpp` | the version before it. The other tools include this one; they read the files of both |
 | `count.cpp` | counts the positions with few intervals that win because of a file of windows, to compare with the older solvers |
 | `front.cpp` | share of all windows with m end points that win |
 | `proof.cpp` | turns a win into a strategy file in the format of `cxx/README.md` |
@@ -31,7 +32,7 @@ stored window. The size of a window is `A * (end points inside) + B * (intervals
 | `dump.cpp` | windows as text: `AB[aCb]c` = A and B open at the left cut, C open at the right cut |
 
 ```bash
-for f in win2 count front proof dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
+for f in win2 win3 count front proof dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
 ./win2 <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [passes=P] [slots=lg] [words=lg] [save=FILE] [order=FILE] [log=seconds]
 ```
 
@@ -40,6 +41,15 @@ for f in win2 count front proof dump; do g++ -O3 -march=native -std=c++17 -pthre
 - `passes=0`: stop after the first phase. Enough when only a win is wanted; prints `has no win yet`.
 - `order=FILE`: windows in order of discovery, for `proof`. Use it without `from=` and with enough `slots=`, because the
   clean-up loses the order.
+
+`win3` takes the same options and three more:
+
+- `save=FILE`: writes the smallest windows after every size and every pass, not only at the end. On SIGTERM or Ctrl-C it cleans up,
+  saves and stops.
+- `load=FILE`: starts from a saved file with the same omega, C and kind of size, and goes on one size higher (or repeats the last
+  size when the file is at the limit already). `ends=17 load=e16.win` is the normal way to go one step further.
+- `delta=0`: every pass tries everything again, as in `win2`. Without it only the first pass does. A later pass tries only inserts in
+  which a window can take part that was found since the last pass began. Same numbers as `win2` on 5 9 at 15, 16 and 17, 6 10 at 12, 7 12 at 15.
 
 A win as a strategy file:
 
@@ -73,7 +83,8 @@ Measured on `5 9 ends=16` and `ends=17`, one pass over all windows:
   with a 128 MB filter and about 70 ns with 512 MB. So nearly all time is waiting for memory.
 - Steps per window at 16: `prepare` 90, an unused colour for the insert 66, the other colours 141, the board without the
   insert 60, `expand`/`child` 53. No single part dominates.
-- Full passes cost more than the first phase: at 17 the first phase takes 28 s and 7 passes take 162 s.
+- In `win2` the full passes cost more than the first phase: at 17 the first phase takes 28 s and 7 passes take 162 s. In `win3` the
+  first pass costs as much as before and each later one about a quarter.
 - 63 to 84% of the windows found in the first phase are later found to contain a smaller one ("stale"). They cost
   little time but most of the table: 8.5 million stored for 1.55 million kept at 17, 106 million found for 16.3 million kept on board 13.
 - Memory: 8 bytes per table slot, 8 bytes per filter word (one word per slot now), 8 bytes per waiting window.
