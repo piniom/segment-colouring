@@ -194,8 +194,8 @@ template <int L> using R_ = typename Row<L>::R;
 template <int L> INL static R_<L> row(const u16* p) { return *(const R_<L>*)p; }
 INL static u32 some(R_<8> a, R_<8> b) { return _mm_test_epi16_mask((__m128i)a, (__m128i)b); }                 // letters whose numbers have a bit in common
 INL static u32 some(R_<16> a, R_<16> b) { return _mm256_test_epi16_mask((__m256i)a, (__m256i)b); }
-template <int L> struct Sets { R_<L> alive, done, la, ld, na, nd; };      // for every letter: colours with a window that can go on like this, that is complete; the same for windows that start at the left cut, for new windows
-struct Node { alignas(32) u16 done[16], ld[16], nd[16]; };
+template <int L> struct Sets { R_<L> alive, done, dx, la, na, nd; };      // for every letter: colours with a window that can go on like this, that is complete, that is complete and starts later than the left cut; with one from the left cut that can go on; with a new one that can go on, that is complete
+struct Node { alignas(32) u16 done[16], dx[16], nd[16]; };
 struct Tables { alignas(64) u8 pair[4][64], four[2][64]; alignas(32) u16 nat[16], down[16], up[16], one[17][16]; alignas(16) u8 nat8[16], pick8[8][16]; alignas(32) u16 A[MAXW + 1][16], B[MAXW + 1][16], AB[MAXW + 1][16], G[MAXW + 1][MAXK + 2][16], H[MAXW + 1][MAXK + 2][16], I[MAXW + 1][MAXK + 2][16];
     Tables() {
         for (int p = 0; p < 4; p++) for (int i = 0; i < 64; i++) pair[p][i] = 4 * p + (i >= 32) * 2 + (i & 1); for (int p = 0; p < 2; p++) for (int i = 0; i < 64; i++) four[p][i] = 8 * p + (i >> 4) * 2 + (i & 1);
@@ -227,7 +227,7 @@ struct alignas(64) Walk {
     static void roots(List& l, int h, int room, u64 C, u64 fl) { if (h >= W) return; if (T.rem[h] <= room) l.push(T.rv[h] | fl, T.root[h].at | C << 48); if (N.rem[h] <= room) l.push(N.rv[h] | fl | FNEW, N.root[h].at | C << 48); }
     // eight beginnings at a time
     struct Eight { Z v, a, at, q, f; Eight(const u64* pv, const u64* pa, int n) { const __mmask8 k = n >= 8 ? 255 : (1u << n) - 1; v = _mm512_maskz_loadu_epi64(k, pv); a = _mm512_maskz_loadu_epi64(k, pa); at = _mm512_and_si512(a, all8(L48)); q = _mm512_and_si512(_mm512_srli_epi64(v, 56), all8(15)); const Z s = all8(0x7777777777777777ull); f = _mm512_and_si512(_mm512_srli_epi64(_mm512_add_epi64(_mm512_and_si512(_mm512_xor_si512(v, _mm512_srli_epi64(v, 1)), s), s), 3), all8(0x1111111111111111ull)); } };      // f: 1 for every letter with a node below
-    INL static __mmask8 fits(const Eight& e, int x, int lim) { return _mm512_cmple_epu64_mask(_mm512_and_si512(_mm512_srl_epi64(e.v, _mm_cvtsi32_si128(4 * x)), all8(15)), all8(lim)); }
+    INL static __mmask8 fits(const Eight& e, int x, int lim) { return _mm512_cmplt_epu64_mask(_mm512_sub_epi64(_mm512_and_si512(_mm512_srl_epi64(e.v, _mm_cvtsi32_si128(4 * x)), all8(15)), all8(1)), all8(lim)); }
     // the beginnings k go on with letter x and get the colours m
     INL static void kids(const Eight& e, int x, __mmask8 k, Z m, List& o) {
         const Z X = all8(x), one = all8(1), j = _mm512_min_epu64(X, _mm512_add_epi64(e.q, one)), g = _mm512_sllv_epi64(e.f, _mm512_sub_epi64(all8(64), _mm512_slli_epi64(j, 2))), s = _mm512_sad_epu8(g, _mm512_setzero_si512()), i = _mm512_add_epi64(_mm512_and_si512(s, all8(15)), _mm512_srli_epi64(s, 4));
@@ -237,25 +237,25 @@ struct alignas(64) Walk {
         _mm512_storeu_si512(o.v + o.n, _mm512_maskz_compress_epi64(k, v)); _mm512_storeu_si512(o.a + o.n, _mm512_maskz_compress_epi64(k, at)); o.n += __builtin_popcount(k);
     }
     // for every letter the colours that can go on and those that are done
-    template <int L> INL static void look(const List& l, int ro, int rc, bool le, bool ne, Sets<L>& s) {
-        const u64 co = cap(ro) * 0x0101010101010101ull; const Z LO = all8((co & ~255ull) | (u64)cap(rc)), HI = all8(co), F = _mm512_set1_epi8(15); Z al, dn, la, ld, na, nd; al = dn = la = ld = na = nd = _mm512_setzero_si512();
+    template <int L> INL static void look(const List& l, int ro, int rc, bool ne, Sets<L>& s) {
+        const u64 co = cap(ro) * 0x0101010101010101ull; const Z LO = all8((co & ~255ull) | (u64)cap(rc)), HI = all8(co), F = _mm512_set1_epi8(15); Z al, dx, la, ld, na, nd; al = dx = la = ld = na = nd = _mm512_setzero_si512();
         for (int i = 0; i < l.n; i += 8) {
             const int m = l.n - i; const Z v = _mm512_loadu_si512(l.v + i), a = _mm512_maskz_loadu_epi64(m >= 8 ? 255 : (1u << m) - 1, l.a + i), x = _mm512_and_si512(v, F), y = _mm512_and_si512(_mm512_srli_epi64(v, 4), F), b = _mm512_broadcast_i32x4(_mm512_cvtepi64_epi16(_mm512_srli_epi64(a, 48)));
             const u64 ax = _cvtmask64_u64(_mm512_cmple_epu8_mask(x, LO)), ay = _cvtmask64_u64(_mm512_cmple_epu8_mask(y, HI)), zx = _cvtmask64_u64(_mm512_testn_epi8_mask(x, x)), zy = _cvtmask64_u64(_mm512_testn_epi8_mask(y, y));
-            const __mmask8 el = le ? _mm512_test_epi64_mask(v, all8(FLEAD)) : 0, en = ne ? _mm512_test_epi64_mask(v, all8(FNEW)) : 0;
+            const __mmask8 el = _mm512_test_epi64_mask(v, all8(FLEAD)), en = ne ? _mm512_test_epi64_mask(v, all8(FNEW)) : 0;
             if (L == 8) {
                 const u64 h = 0x0f0f0f0f0f0f0f0full, ka = (ax & h) | (ay & h) << 4, kz = (zx & h) | (zy & h) << 4; const Z t = _mm512_shuffle_epi8(b, _mm512_load_si512(TB.four[0])), u = _mm512_shuffle_epi8(b, _mm512_load_si512(TB.four[1]));
                 auto add = [&](Z& to, u64 k) { to = _mm512_or_si512(to, _mm512_maskz_mov_epi16((u32)k, t)); if (m > 4) to = _mm512_or_si512(to, _mm512_maskz_mov_epi16((u32)(k >> 32), u)); }; auto wide = [](u32 e) { return _pdep_u64(e, 0x0101010101010101ull) * 255; };
-                add(al, ka); add(dn, kz); if (el) { const u64 e = wide(el); add(la, ka & e); add(ld, kz & e); } if (en) { const u64 e = wide(en); add(na, ka & e); add(nd, kz & e); }
+                add(al, ka); if (el) { const u64 e = wide(el); add(la, ka & e); add(ld, kz & e); add(dx, kz & ~e); } else add(dx, kz); if (en) { const u64 e = wide(en); add(na, ka & e); add(nd, kz & e); }
             } else {
                 const __m128i ka = _mm_unpacklo_epi8(_mm_cvtsi64_si128(ax), _mm_cvtsi64_si128(ay)), kz = _mm_unpacklo_epi8(_mm_cvtsi64_si128(zx), _mm_cvtsi64_si128(zy)); const int np = (std::min(m, 8) + 1) / 2; Z t[4]; for (int j = 0; j < np; j++) t[j] = _mm512_shuffle_epi8(b, _mm512_load_si512(TB.pair[j]));
                 auto add = [&](Z& to, __m128i k) { alignas(16) u32 u[4]; _mm_store_si128((__m128i*)u, k); for (int j = 0; j < np; j++) to = _mm512_or_si512(to, _mm512_maskz_mov_epi16(u[j], t[j])); };
-                add(al, ka); add(dn, kz); if (el) { add(la, _mm_maskz_mov_epi16(el, ka)); add(ld, _mm_maskz_mov_epi16(el, kz)); } if (en) { add(na, _mm_maskz_mov_epi16(en, ka)); add(nd, _mm_maskz_mov_epi16(en, kz)); }
+                add(al, ka); if (el) { add(la, _mm_maskz_mov_epi16(el, ka)); add(ld, _mm_maskz_mov_epi16(el, kz)); add(dx, _mm_maskz_mov_epi16((__mmask8)~el, kz)); } else add(dx, kz); if (en) { add(na, _mm_maskz_mov_epi16(en, ka)); add(nd, _mm_maskz_mov_epi16(en, kz)); }
             }
         }
-        fold(al, s.alive); fold(dn, s.done); fold(la, s.la); fold(ld, s.ld); fold(na, s.na); fold(nd, s.nd);
+        fold(al, s.alive); fold(dx, s.dx); fold(la, s.la); fold(ld, s.done); s.done |= s.dx; fold(na, s.na); fold(nd, s.nd);
     }
-    template <int L> INL static void keep(const Sets<L>& s, Node& n) { *(R_<L>*)n.done = s.done; *(R_<L>*)n.ld = s.ld; *(R_<L>*)n.nd = s.nd; }
+    template <int L> INL static void keep(const Sets<L>& s, Node& n) { *(R_<L>*)n.done = s.done; *(R_<L>*)n.dx = s.dx; *(R_<L>*)n.nd = s.nd; }
     // letters a board can have next, as far as the board alone decides
     struct Next { u32 may; int isnew, fresh, a, lo, lc; bool first, closable, tight; };
     template <bool OPEN> static bool init(Pos& P, int p, Next& x) {
@@ -269,59 +269,60 @@ struct alignas(64) Walk {
         P.ro = ro; P.rc = rc; return x.may || x.closable;
     }
     // the same, given what every colour of the insert needs
-    template <int L> INL static u32 letters_open(const Pos& P, Next& x, const Sets<L>& s, u32 C, bool lead, bool nw) {
-        using R = R_<L>; const R A = row<L>(TB.A[(int)P.hb]), B = row<L>(TB.B[(int)P.hb]), c = R{} + (u16)C; auto both = [&](R y) { return (y & A) | (down(y) & B); }; const R lost = c & row<L>(TB.AB[(int)P.hb]) & ~both(s.alive); u32 q = x.may;
-        if (x.closable) x.closable = !(C & ~s.alive[0]);
+    template <int L> INL static u32 letters_open(const Pos& P, Next& x, const Sets<L>& s, u32 C, u32 E, bool nw) {
+        using R = R_<L>; const R A = row<L>(TB.A[(int)P.hb]), B = row<L>(TB.B[(int)P.hb]), c = R{} + (u16)C, le = ~s.dx & ((c & s.la) | (u16)E); auto both = [&](R y) { return (y & A) | (down(y) & B); }; const R lost = c & row<L>(TB.AB[(int)P.hb]) & ~both(s.alive); u32 q = x.may;
+        if (x.closable) x.closable = !(C & ~s.alive[0]) && le[0] && (nw || (s.na[0] & C));
         if (x.tight && (q || x.closable)) {                   // a colour without any beginning must be blocked by an interval that begins before the insert ends
             const R nc = lost >> 13 & 1, n = count(lost & 0x1fff) + nc * (u16)x.fresh - (nc & row<L>(TB.one[x.isnew])); R most = R{} + (u16)x.lo; most[0] = x.lc; q &= ~above(n, most);
         }
-        if (!lead) q &= some(both(s.la), c); if (!nw) q &= some(both(s.na), c) | (LEASTNEW <= P.ro ? ~1u : 0) | (LEASTNEW <= P.rc ? 1u : 0); return q & ~some(s.done, R{} + (u16)BARE);
+        q &= some(both(le), R{} + (u16)0xffff); if (!nw) q &= some(both(s.na), c) | (LEASTNEW <= P.ro ? ~1u : 0) | (LEASTNEW <= P.rc ? 1u : 0); return q & ~some(s.done, R{} + (u16)BARE);
     }
-    template <int L> INL static u32 letters_closed(const Pos& P, const Next& x, const Sets<L>& s, u32 C, bool lead, bool nw) {
+    template <int L> INL static u32 letters_closed(const Pos& P, const Next& x, const Sets<L>& s, u32 C, u32 E, bool nw) {
         using R = R_<L>; const R e = row<L>(TB.one[x.isnew]), n = e + (u16)0xffff, G = row<L>(TB.G[(int)P.hb][(int)P.k]), H = (row<L>(TB.H[(int)P.hb][(int)P.k]) & n) | (x.fresh >= 2 ? e << 13 : R{}), I = (row<L>(TB.I[(int)P.hb][(int)P.k]) & n) | (e << 13), c = R{} + (u16)C;
-        u32 q = x.may & ~some((G & ~s.alive) | (H & ~up(s.alive)) | (I & ~pick(s.alive, x.a)), c); auto any = [&](R y) { return some((y & G) | (up(y) & H) | (pick(y, x.a) & I), c); };
-        if (!lead) q &= any(s.la); if (!nw) q &= any(s.na); return q & ~some(s.done, R{} + (u16)BARE);
+        u32 q = x.may & ~some((G & ~s.alive) | (H & ~up(s.alive)) | (I & ~pick(s.alive, x.a)), c); auto any = [&](R y) { return some((y & G) | (up(y) & H) | (pick(y, x.a) & I), R{} + (u16)0xffff); };
+        q &= any(~s.dx & ((c & s.la) | (u16)E)); if (!nw) q &= any(s.na & c); return q & ~some(s.done, R{} + (u16)BARE);
     }
-    template <int L, bool OPEN> INL static u32 judge_(const List& o, const Pos& Q, Next& y, u32 C, bool lead, bool nw, Node& n) { Sets<L> s; look<L>(o, Q.ro, Q.rc, !lead, !nw, s); keep<L>(s, n); return OPEN ? letters_open<L>(Q, y, s, C, lead, nw) : letters_closed<L>(Q, y, s, C, lead, nw); }
-    template <bool OPEN> INL static u32 judge(const List& o, const Pos& Q, Next& y, u32 C, bool lead, bool nw, Node& n) { return y.isnew <= 6 ? judge_<8, OPEN>(o, Q, y, C, lead, nw, n) : judge_<16, OPEN>(o, Q, y, C, lead, nw, n); }
+    template <int L, bool OPEN> INL static u32 judge_(const List& o, const Pos& Q, Next& y, u32 C, u32 E, bool nw, Node& n) { Sets<L> s; look<L>(o, Q.ro, Q.rc, !nw, s); keep<L>(s, n); return OPEN ? letters_open<L>(Q, y, s, C, E, nw) : letters_closed<L>(Q, y, s, C, E, nw); }
+    template <bool OPEN> INL static u32 judge(const List& o, const Pos& Q, Next& y, u32 C, u32 E, bool nw, Node& n) { return y.isnew <= 6 ? judge_<8, OPEN>(o, Q, y, C, E, nw, n) : judge_<16, OPEN>(o, Q, y, C, E, nw, n); }
     static u32 moved(u32 m, int at) { return (m & ~below(at + 1)) | (m & below(at)) << 1 | (m >> at & 1); }      // colour number at is opened again (or a new one comes in)
     // boards that begin like P and have the insert later or here; l = beginnings of stored windows that end here
     void pre(const Pos& P, const List& l) {
-        const int left = SMAX - P.size, ro = left + WC, rc = left + WO; if (left < WC * P.hb) return; st.pre++; u32 D, F, NW, V, DF, DN; auto sets = [&](auto& s) { look(l, ro, rc, true, !all, s); const auto b = decltype(s.done){} + (u16)BARE; D = some(s.done, b); F = some(s.la, b); NW = some(s.na, b); V = some(s.alive, b); DF = some(s.ld, b); DN = some(s.nd, b); }; if (P.ub - P.hb <= 6) { Sets<8> s; sets(s); } else { Sets<16> s; sets(s); }
+        const int left = SMAX - P.size, ro = left + WC, rc = left + WO; if (left < WC * P.hb) return; st.pre++; u32 D, F, NW, V, DX, DN; auto sets = [&](auto& s) { look(l, ro, rc, !all, s); const auto b = decltype(s.done){} + (u16)BARE; D = some(s.done, b); F = some(s.la, b); NW = some(s.na, b); V = some(s.alive, b); DX = some(s.dx, b); DN = some(s.nd, b); }; if (P.ub - P.hb <= 6) { Sets<8> s; sets(s); } else { Sets<16> s; sets(s); }
         List t = after(l, 1);
         u32 q = P.len < M ? F & below(P.ub - P.hb + 2) & ~D : 0; if (!all) q &= NW | (LEASTNEW <= ro ? ~1u : 0) | (LEASTNEW <= rc ? 1u : 0);
         for (; q; q &= q - 1) {
             const int r = __builtin_ctz(q), lim = cap(r ? ro : rc); if (P.len + 1 == split && !turn()) continue; t.n = 0; const Z m = all8((u64)BARE << 48); for (int i = 0; i < l.n; i += 8) { const Eight e(l.v + i, l.a + i, l.n - i); if (const __mmask8 k = fits(e, r, lim) & _mm512_test_epi64_mask(e.a, m)) kids(e, r, k, m, t); }
             Pos Q = P; go(Q, r); roots(t, Q.hb, r ? ro : rc, BARE, 0); st.made += t.n; pre(Q, t);
         }
-        if (P.len >= split || turn()) place(P, l, D, V, F, DF, NW, DN, ro);
+        if (P.len >= split || turn()) place(P, l, D, V, F, DX, NW, DN, ro);
     }
-    void place(const Pos& P, const List& l, u32 D, u32 V, u32 F, u32 DF, u32 NW, u32 DN, int ro) {      // the insert begins here
+    void place(const Pos& P, const List& l, u32 D, u32 V, u32 F, u32 DX, u32 NW, u32 DN, int ro) {      // the insert begins here
         const int h = P.hb, closed = P.ub - h; if (h >= W) return; p = P.len; const u32 L = (below(closed + 1) & ~1u) | (P.ub < K ? 2u << closed : 0); const bool start = h + 1 < W && std::min(T.rem[h + 1], N.rem[h + 1]) <= ro; if (!L) return;
-        if (!(F & L) && (p || !start)) return; if (!all && !(NW & L) && LEASTNEW > ro) return;
+        if (!(F & L & ~DX) && (p || !start)) return; if (!all && !((NW | DN) & L) && LEASTNEW > ro) return;
         if (ro < LEAST) { const u32 miss = L & ~V; if (miss && __builtin_popcount(miss & below(closed + 1)) + (miss >> (closed + 1) & 1) * (K - P.ub) > std::min(W - 1, (SMAX - P.size) / WO)) return; }
-        const bool lead = DF & L, nw = all || (DN & L); Pos Q = P; Q.k = 0; Q.hold = h; Q.after = 0; Next x; if (!init<true>(Q, p, x)) return; const int lim = cap(ro); List t = after(l, closed + 2);
-        const u32 go_ = L & ~D, C = (go_ & below(closed + 1)) >> 1 << h | (go_ >> (closed + 1) & 1) * NEWC; const Z one = all8(1);
+        const bool nw = all || (DN & L); Pos Q = P; Q.k = 0; Q.hold = h; Q.after = 0; Next x; if (!init<true>(Q, p, x)) return; const int lim = cap(ro); List t = after(l, closed + 2);
+        auto set = [&](u32 q) { return (q & below(closed + 1)) >> 1 << h | (q >> (closed + 1) & 1) * NEWC; }; const u32 C = set(L & ~D), E = set(L & D & ~DX), CE = C | E; const Z one = all8(1);
         for (int i = 0; i < l.n; i += 8) {
             const Eight e(l.v + i, l.a + i, l.n - i); const __mmask8 in = _mm512_test_epi64_mask(e.a, e.a); const Z q1 = _mm512_add_epi64(e.q, one);
             for (int r = 1; r <= closed + 1; r++) {           // colours that are not in the window all mean a new colour
-                const __mmask8 z = _mm512_mask_cmpge_epu64_mask(in, q1, all8(r)); if (!z) break; const Z m = _mm512_mask_blend_epi64(_mm512_cmpeq_epi64_mask(q1, all8(r)), all8((u64)(C & (r > closed ? NEWC : 1u << (h + r - 1))) << 48), all8((u64)(C & ~below(h + r - 1)) << 48));
+                const __mmask8 z = _mm512_mask_cmpge_epu64_mask(in, q1, all8(r)); if (!z) break; const Z m = _mm512_mask_blend_epi64(_mm512_cmpeq_epi64_mask(q1, all8(r)), all8((u64)(CE & (r > closed ? NEWC : 1u << (h + r - 1))) << 48), all8((u64)(CE & ~below(h + r - 1)) << 48));
                 if (const __mmask8 k = z & fits(e, r, lim) & _mm512_test_epi64_mask(m, m)) kids(e, r, k, m, t);
             }
         }
-        roots(t, h + 1, ro, C, p ? 0 : FLEAD); st.made += t.n; memcpy(t.v + t.n, l.v, 8 * l.n); memcpy(t.a + t.n, l.a, 8 * l.n); t.n += l.n;
-        Node nd; const u32 q = judge<true>(t, Q, x, C, lead, nw, nd); if (q || x.closable) rec<true>(Q, x, nd, t, C, lead, nw, q);
+        roots(t, h + 1, ro, CE, p ? 0 : FLEAD); st.made += t.n; memcpy(t.v + t.n, l.v, 8 * l.n); memcpy(t.a + t.n, l.a, 8 * l.n); t.n += l.n;
+        Node nd; const u32 q = judge<true>(t, Q, x, C, E, nw, nd); if (q || x.closable) rec<true>(Q, x, nd, t, C, E, nw, q);
     }
-    // the insert is open (OPEN) or closed; C = colours without a complete window; q = letters to try
-    template <bool OPEN> void rec(const Pos& P, const Next& x, const Node& nd, const List& l, u32 C, bool lead, bool nw, u32 q) {
-        st.rec++; if (OPEN) { st.open++; if (x.closable) close_insert(P, nd, l, C, lead, nw); } const int hb = P.hb; List o = after(l, OPEN ? 2 : 3);
+    // the insert is open (OPEN) or closed; C = colours without a complete window; E = colours with a complete window from the left cut and no other one (if there are none in the end, the first letter of the board is not needed); q = letters to try
+    template <bool OPEN> void rec(const Pos& P, const Next& x, const Node& nd, const List& l, u32 C, u32 E, bool nw, u32 q) {
+        st.rec++; if (OPEN) { st.open++; if (x.closable) close_insert(P, nd, l, C, E, nw); } const int hb = P.hb; List o = after(l, OPEN ? 2 : 3);
         for (; q; q &= q - 1) {
             const int r = __builtin_ctz(q), at = hb + r - 1, room = r ? P.ro : P.rc, lim = cap(room); u32 S1, S2 = 0, S3 = 0; int x2 = 0, x3 = 0; st.tries++;
             // S1 goes on with letter r, S2 with letter x2, S3 with letter x3 (it becomes the most recently opened colour)
-            if (!r) S1 = C; else if (OPEN) { S1 = C & ~below(at + 1); S2 = C & below(at); x2 = r - 1; if (r == x.isnew && x.fresh < 2) S1 &= ~NEWC; }
-            else if (at < P.k) S1 = C; else { S1 = C & below(at); S2 = C & ~below(at + 1); S3 = C & 1u << at; x2 = r + 1; x3 = x.a; if (r == x.isnew) { S3 = C & NEWC; if (x.fresh < 2) S2 = 0; } }
-            const bool ld = lead || ((nd.ld[r] & S1) | (nd.ld[x2] & S2) | (nd.ld[x3] & S3)), nn = nw || ((nd.nd[r] & S1) | (nd.nd[x2] & S2) | (nd.nd[x3] & S3)); S1 &= ~nd.done[r]; S2 &= ~nd.done[x2]; S3 &= ~nd.done[x3];
-            Pos Q = P; go(Q, r); if (OPEN) Q.hold -= !r; else Q.after++; const u32 C2 = (r ? moved(S1 | S2, at) : S1) | (S3 != 0); if (!OPEN && !C2) { if (ld && nn) emit(Q); continue; }
+            const u32 CE = C | E; if (!r) S1 = CE; else if (OPEN) { S1 = CE & ~below(at + 1); S2 = CE & below(at); x2 = r - 1; if (r == x.isnew && x.fresh < 2) S1 &= ~NEWC; }
+            else if (at < P.k) S1 = CE; else { S1 = CE & below(at); S2 = CE & ~below(at + 1); S3 = CE & 1u << at; x2 = r + 1; x3 = x.a; if (r == x.isnew) { S3 = CE & NEWC; if (x.fresh < 2) S2 = 0; } }
+            const bool nn = nw || (C & ((nd.nd[r] & S1) | (nd.nd[x2] & S2) | (nd.nd[x3] & S3)));
+            const u32 D1 = nd.done[r], D2 = nd.done[x2], D3 = nd.done[x3], c1 = C & S1 & ~D1, c2 = C & S2 & ~D2, c3 = C & S3 & ~D3, e1 = (E | D1) & S1 & ~nd.dx[r], e2 = (E | D2) & S2 & ~nd.dx[x2], e3 = (E | D3) & S3 & ~nd.dx[x3]; S1 = c1 | e1; S2 = c2 | e2; S3 = c3 | e3;
+            Pos Q = P; go(Q, r); if (OPEN) Q.hold -= !r; else Q.after++; const u32 C2 = (r ? moved(c1 | c2, at) : c1) | (c3 != 0), E2 = (r ? moved(e1 | e2, at) : e1) | (e3 != 0); if (!OPEN && !C2) { if (E2 && nn) emit(Q); continue; }
             Next y; if (!init<OPEN>(Q, p, y)) continue; o.n = 0;
             if (!r) { const Z m = all8((u64)(S1 | BARE) << 48); for (int i = 0; i < l.n; i += 8) { const Eight e(l.v + i, l.a + i, l.n - i); const Z z = _mm512_and_si512(e.a, m); if (const __mmask8 k = fits(e, 0, lim) & _mm512_test_epi64_mask(z, z)) kids(e, 0, k, z, o); } }
             else {
@@ -335,14 +336,14 @@ struct alignas(64) Walk {
                     if (!OPEN && S3) if (const __mmask8 k = fits(e, x3, lim) & _mm512_test_epi64_mask(e.a, s3)) kids(e, x3, k, top, o);
                 }
             }
-            if (OPEN && C2) roots(o, hb + (r ? 2 : 0), room, C2, 0); roots(o, Q.hb, SMAX - Q.size, BARE, 0); st.made += o.n;
-            Node n2; const u32 q2 = judge<OPEN>(o, Q, y, C2, ld, nn, n2); if (q2 || y.closable) rec<OPEN>(Q, y, n2, o, C2, ld, nn, q2);
+            if (OPEN && (C2 | E2)) roots(o, hb + (r ? 2 : 0), room, C2 | E2, 0); roots(o, Q.hb, SMAX - Q.size, BARE, 0); st.made += o.n;
+            Node n2; const u32 q2 = judge<OPEN>(o, Q, y, C2, E2, nn, n2); if (q2 || y.closable) rec<OPEN>(Q, y, n2, o, C2, E2, nn, q2);
         }
     }
-    void close_insert(const Pos& P, const Node& nd, const List& l, u32 C, bool lead, bool nw) {
-        lead |= (nd.ld[0] & C) != 0; nw |= (nd.nd[0] & C) != 0; C &= ~nd.done[0]; if (!C) { if (lead && nw) emit(P); return; } Pos Q = P; Next y; if (!init<false>(Q, p, y)) return; List o = after(l, 1); const int lim = cap(P.rc); st.tries++; const Z m = all8((u64)C << 48), b = all8((u64)BARE << 48);
+    void close_insert(const Pos& P, const Node& nd, const List& l, u32 C, u32 E, bool nw) {
+        nw |= (nd.nd[0] & C) != 0; E = (E | (C & nd.done[0])) & ~nd.dx[0]; C &= ~nd.done[0]; if (!C) { if (E && nw) emit(P); return; } Pos Q = P; Next y; if (!init<false>(Q, p, y)) return; List o = after(l, 1); const int lim = cap(P.rc); st.tries++; const Z m = all8((u64)(C | E) << 48), b = all8((u64)BARE << 48);
         for (int i = 0; i < l.n; i += 8) { const Eight e(l.v + i, l.a + i, l.n - i); const Z z = _mm512_and_si512(e.a, m); if (const __mmask8 k = fits(e, 0, lim) & _mm512_test_epi64_mask(z, z)) kids(e, 0, k, z, o); if (const __mmask8 k = _mm512_test_epi64_mask(e.a, b)) { _mm512_storeu_si512(o.v + o.n, _mm512_maskz_compress_epi64(k, e.v)); _mm512_storeu_si512(o.a + o.n, _mm512_maskz_compress_epi64(k, e.a)); o.n += __builtin_popcount(k); } }
-        st.made += o.n; Node n2; if (const u32 q = judge<false>(o, Q, y, C, lead, nw, n2)) rec<false>(Q, y, n2, o, C, lead, nw, q);
+        st.made += o.n; Node n2; if (const u32 q = judge<false>(o, Q, y, C, E, nw, n2)) rec<false>(Q, y, n2, o, C, E, nw, q);
     }
     void emit(const Pos& P) { st.emit++; out.push_back(P.path | (u32)P.len); }
     void run(bool full, int depth) {

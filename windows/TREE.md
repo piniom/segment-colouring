@@ -1,6 +1,6 @@
 # tree.cpp: the window solver with another engine
 
-Same question, same rules and same answers as `win3.cpp` (branch `claude/project-thread-13r1gc`, folder `windows`), about 13 times as fast.
+Same question, same rules and same answers as `win3.cpp` (branch `claude/project-thread-13r1gc`, folder `windows`), about 15 times as fast.
 Written by Claude, 29 December 2026. **Not reviewed by a person.**
 
 ```bash
@@ -25,18 +25,24 @@ The search part has two versions with the same steps: one for processors with AV
   still missing, so hopeless ways are cut early.
 - One walk over the boards from left to right does a whole round. It keeps the set of beginnings of stored windows that end here, each with
   the set of colours of the insert it is good for.
+- The first letter of a board must be needed: if every colour can also be answered by a window that starts later, the shorter board is a win
+  too and is found by itself. So the walk leaves such boards (AVX-512 version only; 10 to 40% fewer useless windows per round).
 - After a round the new windows are sorted, tidied and merged. Parts of the tree that do not change are kept.
 
 ## Test numbers (4 cores, Xeon 2.1 GHz)
 
 | command | result | smallest windows | time | win3 |
 |---|---|---|---|---|
-| `tree 5 9 4 ends=16 from=8` | LOSES | 405,623 | 0.9 s | 9.8 s |
-| `tree 5 9 4 ends=17 from=8` | LOSES | 1,550,650 | 4.2 s | 63 s |
-| `tree 5 9 4 ends=18 from=8` | LOSES | 7,810,985 | 30 s | |
-| `tree 5 9 4 board=12 from=8` | LOSES | 622,901 | 2.3 s | 29 s |
-| `tree 7 12 4 ends=16 from=8` | LOSES | 577,696 | 0.7 s | 9.1 s |
+| `tree 5 9 4 ends=16 from=8` | LOSES | 405,623 | 0.7 s | 9.8 s |
+| `tree 5 9 4 ends=17 from=8` | LOSES | 1,550,650 | 4.1 s | 63 s |
+| `tree 5 9 4 ends=18 from=8` | LOSES | 7,810,985 | 27 s | |
+| `tree 5 9 4 ends=19 from=8` | LOSES | 25,985,624 | 277 s, 1.5 GB | |
+| `tree 5 9 4 board=12 from=8` | LOSES | 622,901 | 2.0 s | 29 s |
+| `tree 5 9 4 board=13 from=8` | LOSES | 17,164,416 | 335 s, 1.3 GB | 37 min |
+| `tree 7 12 4 ends=16 from=10` | LOSES | 577,696 | 0.6 s | 9.1 s |
 | `tree 4 7 1 ends=9` / `tree 6 10 1 ends=13` | WINS | | | |
+
+A closing pass over the set for ends=19 (`load=` the saved file, one walk over all boards) finds no further window: 24 s.
 
 The files for 5 9 ends=16, ends=17, board=12 and 7 12 ends=16 are the same as those of `win3`, window by window. The strategy files made
 from the two wins with `proof` pass `check_strategy.py`.
