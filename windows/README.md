@@ -1,0 +1,90 @@
+# Window solver
+
+Can Builder force `C` colours with cliques of at most `omega`? Written by Claude, 29 December 2026. **Not reviewed by a person.**
+
+## Idea
+
+A board is a word: every interval gives a left end and, later, a right end. Intervals close in the order in which they
+open, so a letter is either "the oldest open interval ends" or "an interval with colour c begins".
+
+A **window** is the part of that word between two cuts. At the left cut the open intervals are known, in order and with
+their colours. Builder plays only inside the window, so a window that wins makes every board that contains it a win.
+The program stores the winning windows that contain no smaller one. It does not store boards.
+
+A window wins when Builder has an insert after which, for every colour the Algorithm can give, the word contains a
+stored window. The size of a window is `A * (end points inside) + B * (intervals that meet it)`:
+
+- `board=N` (A=0, B=1) is the usual board with at most N intervals.
+- `ends=M` (A=1, B=0) limits only the free end points. This gives about the same power with 3 to 8 times fewer windows.
+
+`LOSES` is said only after a full pass over all stored windows found nothing new. It holds for that limit only.
+
+## Files
+
+| file | what it does |
+|---|---|
+| `win2.cpp` | the solver |
+| `count.cpp` | counts the positions with few intervals that win because of a file of windows, to compare with the older solvers |
+| `front.cpp` | share of all windows with m end points that win |
+| `proof.cpp` | turns a win into a strategy file in the format of `cxx/README.md` |
+| `check_strategy.py` | separate checker for strategy files |
+| `dump.cpp` | windows as text: `AB[aCb]c` = A and B open at the left cut, C open at the right cut |
+
+```bash
+for f in win2 count front proof dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
+./win2 <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [passes=P] [slots=lg] [words=lg] [save=FILE] [order=FILE] [log=seconds]
+```
+
+- `from=S0`: do size S0 first, clean up, then go up one by one. Best for large limits.
+- `slots=`, `words=`: log2 of the first table size and of the filter size. The table grows by itself at 75%.
+- `passes=0`: stop after the first phase. Enough when only a win is wanted; prints `has no win yet`.
+- `order=FILE`: windows in order of discovery, for `proof`. Use it without `from=` and with enough `slots=`, because the
+  clean-up loses the order.
+
+A win as a strategy file:
+
+```bash
+./win2 6 10 4 ends=13 slots=22 words=22 order=o610.ord && ./proof o610.ord 6_10.strategy && python3 check_strategy.py 6_10.strategy
+```
+
+## Test numbers
+
+Any faster version must give the same numbers of smallest windows (last line of the output, both orientations).
+
+| command | result | smallest windows |
+|---|---|---|
+| `win2 4 7 4 ends=8` / `ends=9` | LOSES / WINS | 38 / - |
+| `win2 6 10 4 ends=12` / `ends=13` | LOSES / WINS | 12,583 / - |
+| `win2 5 9 4 ends=14` | LOSES | 27,319 |
+| `win2 5 9 4 ends=15` | LOSES | 85,516 = 8:23 9:16 10:107 11:1012 12:2497 13:11272 14:23857 15:46732 |
+| `win2 5 9 4 ends=16 slots=22 words=22` | LOSES | 405,623 = 8:24 9:30 10:261 11:1174 12:3649 13:15184 14:43098 15:91120 16:251083 |
+| `win2 5 9 4 ends=17 slots=25 words=24` | LOSES, 190 s | 1,550,650 = 8:26 9:38 10:310 11:1430 12:4537 13:20392 14:57855 15:165338 16:407040 17:893684 |
+| `win2 5 9 4 board=10` / `11` / `12` | LOSES | 78 / 35,071 / 622,901 (30 s) |
+| `win2 7 12 4 ends=13` / `14` / `15` / `16` | LOSES | 9,660 / 32,638 / 129,498 / 577,696 |
+
+`count <board 12 file> 9 4` must give 5:3 6:253 7:6313 8:118105 9:2100195, the numbers of the older solver `big.cpp`.
+Times are for 4 cores (Xeon, 2.1 GHz).
+
+## Where time and memory go
+
+Measured on `5 9 ends=16` and `ends=17`, one pass over all windows:
+
+- About 610 filter questions ("steps") per window at 16 and 1,180 at 17, 3,200 on board 13. One step takes about 46 ns
+  with a 128 MB filter and about 70 ns with 512 MB. So nearly all time is waiting for memory.
+- Steps per window at 16: `prepare` 90, an unused colour for the insert 66, the other colours 141, the board without the
+  insert 60, `expand`/`child` 53. No single part dominates.
+- Full passes cost more than the first phase: at 17 the first phase takes 28 s and 7 passes take 162 s.
+- 63 to 84% of the windows found in the first phase are later found to contain a smaller one ("stale"). They cost
+  little time but most of the table: 8.5 million stored for 1.55 million kept at 17, 106 million found for 16.3 million kept on board 13.
+- Memory: 8 bytes per table slot, 8 bytes per filter word (one word per slot now), 8 bytes per waiting window.
+  With the table 30 to 75% full that is 21 to 50 bytes per stored window.
+- The filter is only 4 to 13% full, so it could be smaller or more precise.
+
+## Growth, cliques of 5 with 9 colours
+
+| end points | 12 | 13 | 14 | 15 | 16 | 17 |
+|---|---|---|---|---|---|---|
+| smallest windows | 632 | 4,274 | 27,319 | 85,516 | 405,623 | 1,550,650 |
+| share of all windows with 12 end points that win | 0.37% | 0.71% | 0.78% | 0.85% | 1.23% | 1.47% |
+
+All of these are losses for Builder. From 17 on the number grows by about 4 per step.
