@@ -12,8 +12,11 @@
 // A round = one walk over all boards that can use a window found in the round before + an update of the tree.
 #include <sys/mman.h>
 #include <sys/resource.h>
-#include <sys/syscall.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <linux/futex.h>
+#endif
 #include <immintrin.h>
 #include <algorithm>
 #include <atomic>
@@ -27,14 +30,40 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifndef MADV_HUGEPAGE                                         // not Linux
+#define MADV_HUGEPAGE MADV_NORMAL
+#define MADV_NOHUGEPAGE MADV_NORMAL
+#endif
 using u128 = unsigned __int128; using u64 = uint64_t; using i64 = int64_t; using u32 = uint32_t; using i32 = int32_t; using u16 = uint16_t; using i16 = int16_t; using u8 = uint8_t; using i8 = int8_t;
 static constexpr int MAXW = 8, MAXK = 13, MAXM = 28, NONE = 99;
 static int W, K, M, THREADS = 1, SA = 1, SB = 0, SMAX, CTX, WO, WC, WL;   // clique size, colours, letters, threads, size = SA * end points + SB * intervals <= SMAX; size of an open interval at the left cut, of a left end, of a right end, of the larger one
 static inline u32 below(int i) { return (1u << i) - 1; }
 static double now() { static auto t0 = std::chrono::steady_clock::now(); return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
 static void die(const char* s) { fprintf(stderr, "%s\n", s); exit(2); }
+// The threads stay alive between two pieces of work: they look for new work for a short while, then they sleep
+static struct Pool {
+    struct alignas(64) Seat { std::atomic<u32> turn{0}, asleep{0}; }; Seat* seat = nullptr; void (*job)(void*, int) = nullptr; void* what = nullptr; alignas(64) std::atomic<int> left{0}; std::atomic<u32> waits{0}; int n = 1;
+#ifdef __linux__
+    static void sleep(std::atomic<u32>& a, u32 v) { syscall(SYS_futex, (u32*)&a, FUTEX_WAIT_PRIVATE, v, nullptr, nullptr, 0); } static void wake(std::atomic<u32>& a) { syscall(SYS_futex, (u32*)&a, FUTEX_WAKE_PRIVATE, 1, nullptr, nullptr, 0); }
+#else
+    static void sleep(std::atomic<u32>& a, u32 v) { if (a.load() == v) usleep(50); } static void wake(std::atomic<u32>&) {}
+#endif
+    void work(int i) {
+        Seat& s = seat[i]; for (u32 seen = 0;;) {
+            for (int k = 0; k < 2000 && s.turn.load(std::memory_order_acquire) == seen; k++) _mm_pause(); while (s.turn.load() == seen) { s.asleep = 1; if (s.turn.load() == seen) sleep(s.turn, seen); s.asleep = 0; }
+            seen = s.turn.load(std::memory_order_acquire); job(what, i); if (left.fetch_sub(1) == 1 && waits.load()) { waits = 0; wake(waits); }
+        }
+    }
+    void open(int m) { n = m; seat = new Seat[m]; for (int i = 1; i < m; i++) std::thread([this, i] { work(i); }).detach(); }
+    void run(int m, void (*f)(void*, int), void* w) {         // f(w, i) for i < m
+        job = f; what = w; left = m - 1; for (int i = 1; i < m; i++) { Seat& s = seat[i]; s.turn.fetch_add(1); if (s.asleep.load()) wake(s.turn); } f(w, 0);
+        for (int k = 0; k < 2000 && left.load(std::memory_order_acquire); k++) _mm_pause(); while (left.load()) { waits = 1; if (left.load()) sleep(waits, 1); waits = 0; }
+    }
+} pool;
 // f(thread) on all threads, or f(0) alone for small work
-template <class F> static void parallel(F f, bool small = false) { if (small || THREADS == 1) { f(0); return; } std::vector<std::thread> t; for (int i = 1; i < THREADS; i++) t.emplace_back(f, i); f(0); for (auto& x : t) x.join(); }
+template <class F> static void parallel(F f, bool small = false, int most = 1 << 20) { const int m = std::min(THREADS, most); if (small || m < 2) { f(0); return; } pool.run(m, [](void* w, int i) { (*(F*)w)(i); }, &f); }
+// f(i, thread) for all i < n, step of them at a time
+template <class F> static void tasks(size_t n, F f, bool small = false, size_t step = 1) { std::atomic<size_t> at{0}; parallel([&](int th) { for (size_t i; (i = at.fetch_add(step)) < n;) for (size_t j = i; j < std::min(n, i + step); j++) f(j, th); }, small || n < 2); }
 // ---- windows as numbers: 4 bits for the intervals open at the left cut, 4 bits per letter, the number of letters in the last 5 bits
 struct Word { int o = 0, m = 0; i8 a[MAXM + 8]; };            // with colour names: 0..o-1 are open at the left cut (oldest first), -1 = right end
 static inline int len_of(u128 k) { return (int)((u64)k & 31); }
@@ -142,8 +171,15 @@ static struct Arena {
     }
     double held() const { return (double)(top - pool.size()) * UNIT * 8; }
 } arena;
-// large arrays; pages are first touched by the threads that fill them
-template <class T> struct Big { T* p = nullptr; size_t n = 0, cap = 0; void alloc(size_t c, bool huge = true) { free(); n = c; cap = std::max<size_t>(c * sizeof(T), 1); p = (T*)mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); if (p == MAP_FAILED) die("out of memory"); madvise(p, cap, huge && cap > 4 << 20 ? MADV_HUGEPAGE : MADV_NOHUGEPAGE); } void free() { if (p) munmap(p, cap); p = nullptr; n = cap = 0; } T& operator[](size_t i) { return p[i]; } const T& operator[](size_t i) const { return p[i]; } ~Big() { free(); } Big() {} Big(const Big&) = delete; void swap(Big& o) { std::swap(p, o.p); std::swap(n, o.n); std::swap(cap, o.cap); } };
+// arrays without start values; pages are first touched by the threads that fill them
+template <class T> struct Big {
+    static constexpr size_t MAP = 1 << 19; T* p = nullptr; size_t n = 0, cap = 0; Big() {} Big(const Big&) = delete; ~Big() { free(); } T& operator[](size_t i) { return p[i]; } const T& operator[](size_t i) const { return p[i]; } T* begin() const { return p; } T* end() const { return p + n; } size_t size() const { return n; } void swap(Big& o) { std::swap(p, o.p); std::swap(n, o.n); std::swap(cap, o.cap); }
+    void alloc(size_t c, bool huge = true) {
+        free(); n = c; cap = std::max<size_t>(c * sizeof(T), 1); if (cap < MAP) { p = (T*)malloc(cap); if (!p) die("out of memory"); return; }
+        p = (T*)mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); if (p == MAP_FAILED) die("out of memory"); madvise(p, cap, huge && cap > 4 << 20 ? MADV_HUGEPAGE : MADV_NOHUGEPAGE);
+    }
+    void free() { if (p && cap < MAP) ::free(p); else if (p) munmap(p, cap); p = nullptr; n = cap = 0; }
+};
 // a list of numbers whose length is not known before; it takes whole units
 struct Bag {
     static constexpr size_t N = Arena::UNIT; std::vector<u32> b; u64 *at = nullptr, *end = nullptr;
@@ -210,24 +246,41 @@ struct Builder {
     void move(int from, int to, const u64* start) {           // levels from..to go to their final place, the next level begins at start[d + 1]
         for (int d = from; d <= to; d++) { const size_t w = used(lv[d]); u64* q = MEM + start[d]; for (size_t i = 0; i < w; i += 8) { const __m256i* p = (const __m256i*)(lv[d].p + i); _mm256_store_si256((__m256i*)(q + i), _mm256_load_si256(p)); _mm256_store_si256((__m256i*)(q + i + 4), _mm256_load_si256(p + 1)); q[i] += start[d + 1]; } }
     }
-    void finish(Chunk& c) {                           // the children of the last common node are kept in the chunk itself
-        for (int d = pi; d > D; d--) close(d); u64 start[MAXM + 4]; size_t w = 0; int last = D + 1; for (int d = D + 2; d <= MAXM + 1; d++) if (lv[d].at > 1) last = d; for (int d = D + 2; d <= last; d++) { start[d] = w; w += used(lv[d]); } start[last + 1] = w; c.words = w; c.at = w ? arena.alloc(w) : 0; for (int d = D + 2; d <= last + 1; d++) start[d] += c.at; move(D + 2, last, start);
+    u64 start_[MAXM + 4];                                     // where the levels went
+    void finish(Chunk& c) {                                   // the children of the last common node are kept in the chunk itself
+        for (int d = pi; d > D; d--) close(d); u64* const start = start_; size_t w = 0; int last = D + 1; for (int d = D + 2; d <= MAXM + 1; d++) if (lv[d].at > 1) last = d; for (int d = D + 2; d <= last; d++) { start[d] = w; w += used(lv[d]); } c.words = w; c.at = w ? arena.alloc(w) : 0; for (int d = D + 2; d <= last; d++) start[d] += c.at; start[last + 1] = 0; move(D + 2, last, start);      // below the last level: nothing, or places that are final already
         Tmp& p = blk[D][0]; const int x = cnt[D + 1]; Tmp* b = blk[D + 1]; memset(c.line, 0, sizeof c.line); c.line[0] = c.line[8] = last > D + 1 ? start[D + 2] : 0; for (int i = 0; i < x; i++) { p.rem = std::min(p.rem, b[i].rem + (b[i].letter ? WO : WC)); set_nib(p.nib, b[i].letter, std::min(b[i].rem + 1, 14)); c.line[1 + i + i / 7] = b[i].nib | b[i].at << 56; } p.nib = smear(p.nib, p.q); c.nib = p.nib; c.rem = p.rem; nodes[D + 1] += x; c.n = n; cnt[D + 1] = 0;
     }
 };
+static std::vector<Builder*> builder;                         // one per thread
+// The chunks lie below a common top. If there are many, the top is built in parts as well: a part has all chunks with the same first E letters (E < D)
 struct Tree {
-    int D = 1; std::vector<Chunk> ch; std::vector<u128> sh; u64 top_at = 0; size_t top_cap = 0; El root[MAXW + 1]; u64 rv[MAXW + 1]; int rem[MAXW + 1], least = NONE; size_t n = 0; Builder top;
+    int D = 1; Big<Chunk> ch; std::vector<u128> sh; Big<Chunk> part; u64 top_at = 0; size_t top_cap = 0; El root[MAXW + 1]; u64 rv[MAXW + 1], nodes[MAXM + 3] = {}; int rem[MAXW + 1], least = NONE; size_t n = 0; Builder top;               // sh = windows with at most D letters
+    // puts chunks (first d letters) and windows with at most d letters into b, all below the node that is open there
+    static void put_in(Builder& b, Chunk& c, int d) {
+        const u128 k = unprefix(c.pre, d); b.open(k, d - 1); const int l = letter(k, d - 1), q = next_q(b.blk[d - 1][b.cnt[d - 1] - 1].q, l); Builder::Level& L = b.lv[d + 1]; if ((L.at & 7) != 1) L.at = (L.at | 7) + 2; b.grow(L, L.at + 16); memcpy(L.p + L.at - 1, c.line, 128);
+        c.kids = L.at; const int x = __builtin_popcount(inner(spread(c.nib)) & below(q + 2)); L.at += x > 7 ? 9 : 1; b.blk[d][b.cnt[d]++] = Tmp{c.nib, c.kids, c.rem, (u8)l, (u8)q}; b.prev = k; b.pi = d - 1;
+    }
+    template <class F> static void in_order(Chunk* c, Chunk* ce, const u128* s, const u128* se, int d, F f) { while (c < ce || s < se) { if (c < ce && !c->n) c++; else if (c < ce && (s == se || unprefix(c->pre, d) < (*s >> 5 << 5))) f(unprefix(c->pre, d), c), c++; else f(*s, (Chunk*)nullptr), s++; } }
     void crown() {                                            // the levels above the chunks
-        Builder& b = top; for (int i = 0; i <= MAXM + 2; i++) b.lv[i].at = 1, b.cnt[i] = 0, b.nodes[i] = 0; Tmp r[MAXW + 1]; for (auto& x : r) x = Tmp{ALL15, 0, NONE, 0, 0}; n = 0; size_t i = 0, j = 0; int po = -1; auto end_root = [&] { if (po < 0) return; for (int d = b.pi; d >= 0; d--) b.close(d); r[po] = b.blk[0][0]; b.cnt[0] = 0; };
-        while (i < ch.size() || j < sh.size()) {
-            const bool isch = i < ch.size() && (j == sh.size() || unprefix(ch[i].pre, D) < (sh[j] >> 5 << 5)); const u128 k = isch ? unprefix(ch[i].pre, D) : sh[j]; const int o = open_of(k); if (o != po) { end_root(); po = o; b.cnt[0] = 1; b.blk[0][0] = Tmp{ALL15, 0, NONE, 0, 0}; b.pi = 0; b.prev = (u128)o << 124; }
-            if (!isch) { b.add(sh[j++]); n++; continue; } Chunk& c = ch[i++]; n += c.n; b.open(k, D - 1); const int l = letter(k, D - 1), q = next_q(b.blk[D - 1][b.cnt[D - 1] - 1].q, l); Builder::Level& L = b.lv[D + 1]; if ((L.at & 7) != 1) L.at = (L.at | 7) + 2; b.grow(L, L.at + 16); memcpy(L.p + L.at - 1, c.line, 128); const u64 at = c.kids = L.at; const int x = __builtin_popcount(inner(spread(c.nib)) & below(q + 2)); L.at += x > 7 ? 9 : 1; b.blk[D][b.cnt[D]++] = Tmp{c.nib, at, c.rem, (u8)l, (u8)q}; b.prev = k; b.pi = D - 1;
+        Chunk *c = ch.begin(), *ce = ch.end(); std::vector<u128> few; const std::vector<u128>* s = &sh; int d = D; drop_parts(); std::fill(nodes, nodes + MAXM + 3, 0);
+        if (D > 3 && ch.size() > 3000) {
+            const int E = D - 3; const size_t P = THREADS * 4; std::vector<std::vector<u64>> pr(P); tasks(P, [&](size_t i, int) { for (size_t j = ch.size() * i / P; j < ch.size() * (i + 1) / P; j++) { const u64 x = ch[j].pre >> 4 * (D - E); if (!j || ch[j - 1].pre >> 4 * (D - E) != x) pr[i].push_back(x), pr[i].push_back(j); } });
+            struct Cut { u64 pre; size_t c, s; }; std::vector<Cut> cut; for (auto& x : pr) for (size_t i = 0; i < x.size(); i += 2) cut.push_back({x[i], x[i + 1], 0}); std::vector<u128> more; for (u128 k : sh) (len_of(k) > E ? more : few).push_back(k);
+            std::vector<Cut> all; size_t i = 0, z = 0; while (i < cut.size() || z < more.size()) { const u64 a = i < cut.size() ? cut[i].pre : ~0ull, b = z < more.size() ? prefix(more[z], E) : ~0ull, x = std::min(a, b); all.push_back({x, i < cut.size() ? cut[i].c : ch.size(), z}); i += a == x; while (z < more.size() && prefix(more[z], E) == x) z++; } all.push_back({0, ch.size(), more.size()});
+            part.alloc(all.size() - 1); std::atomic<u64> sum[4] = {}; tasks(part.size(), [&](size_t i, int th) {
+                Builder& b = *builder[th]; b.start(all[i].pre, E); for (int x = 0; x < 4; x++) b.nodes[E + 1 + x] = 0; u32 m = 0; in_order(ch.begin() + all[i].c, ch.begin() + all[i + 1].c, more.data() + all[i].s, more.data() + all[i + 1].s, D, [&](u128 k, Chunk* y) { if (y) put_in(b, *y, D), m += y->n; else b.add(k), m++; });
+                Chunk& p = part[i] = Chunk(); p.pre = all[i].pre; if (!m) return; b.finish(p); p.n = m; for (size_t j = all[i].c; j < all[i + 1].c; j++) ch[j].kids += b.start_[D + 1]; for (int x = 0; x < 4; x++) sum[x] += b.nodes[E + 1 + x];
+            }, false, 1); for (int x = 0; x < 4; x++) nodes[E + 1 + x] = sum[x]; c = part.begin(); ce = part.end(); d = E; s = &few;
         }
-        end_root(); u64 start[MAXM + 4]; size_t w = 0; for (int d = 1; d <= D + 1; d++) { start[d] = w; w += Builder::used(b.lv[d]); } if (w > top_cap) { arena.release(top_at, top_cap); top_cap = w + w / 4; top_at = arena.alloc(top_cap); } for (int d = 1; d <= D + 1; d++) start[d] += top_at; start[D + 2] = 0; b.move(1, D + 1, start); for (Chunk& c : ch) c.kids += start[D + 1];
+        Builder& b = top; for (int i = 0; i <= MAXM + 2; i++) b.lv[i].at = 1, b.cnt[i] = 0, b.nodes[i] = 0; Tmp r[MAXW + 1]; for (auto& x : r) x = Tmp{ALL15, 0, NONE, 0, 0}; n = 0; int po = -1; auto end_root = [&] { if (po < 0) return; for (int i = b.pi; i >= 0; i--) b.close(i); r[po] = b.blk[0][0]; b.cnt[0] = 0; };
+        in_order(c, ce, s->data(), s->data() + s->size(), d, [&](u128 k, Chunk* y) { const int o = open_of(k); if (o != po) { end_root(); po = o; b.cnt[0] = 1; b.blk[0][0] = Tmp{ALL15, 0, NONE, 0, 0}; b.pi = 0; b.prev = (u128)o << 124; } if (y) put_in(b, *y, d), n += y->n; else b.add(k), n++; });
+        end_root(); u64 start[MAXM + 4]; size_t w = 0; for (int i = 1; i <= d + 1; i++) { start[i] = w; w += Builder::used(b.lv[i]); } if (w > top_cap) { arena.release(top_at, top_cap); top_cap = w + w / 4; top_at = arena.alloc(top_cap); } for (int i = 1; i <= d + 1; i++) start[i] += top_at; start[d + 2] = 0; b.move(1, d + 1, start); for (; c < ce; c++) c->kids += start[d + 1]; for (int i = 1; i <= d; i++) nodes[i] += b.nodes[i];
         least = NONE; for (int o = 0; o <= W; o++) { root[o].r = spread(r[o].nib); rv[o] = r[o].nib; root[o].at = r[o].at + start[1]; root[o].q = 0; root[o].fl = 0; rem[o] = r[o].rem; least = std::min(least, rem[o]); }
     }
-    void clear() { for (Chunk& c : ch) arena.release(c.at, c.words); ch.clear(); sh.clear(); n = 0; for (int o = 0; o <= W; o++) root[o] = El{_mm_set1_epi8(15), 0, 0, 0}, rem[o] = NONE, rv[o] = ALL15; least = NONE; }
-    void swap(Tree& o) { std::swap(D, o.D); ch.swap(o.ch); sh.swap(o.sh); std::swap(top_at, o.top_at); std::swap(top_cap, o.top_cap); std::swap(root, o.root); std::swap(rv, o.rv); std::swap(rem, o.rem); std::swap(least, o.least); std::swap(n, o.n); for (int i = 0; i < MAXM + 3; i++) std::swap(top.nodes[i], o.top.nodes[i]); }
+    void drop_parts() { for (Chunk& c : part) arena.release(c.at, c.words); part.free(); }
+    void clear() { for (Chunk& c : ch) arena.release(c.at, c.words); ch.free(); drop_parts(); sh.clear(); n = 0; for (int o = 0; o <= W; o++) root[o] = El{_mm_set1_epi8(15), 0, 0, 0}, rem[o] = NONE, rv[o] = ALL15; least = NONE; }
+    void swap(Tree& o) { std::swap(D, o.D); ch.swap(o.ch); part.swap(o.part); sh.swap(o.sh); std::swap(top_at, o.top_at); std::swap(top_cap, o.top_cap); std::swap(root, o.root); std::swap(rv, o.rv); std::swap(rem, o.rem); std::swap(least, o.least); std::swap(n, o.n); std::swap(nodes, o.nodes); }
 };
 static Tree T, N, EMPTY;                                      // all windows but those of the last round, those of the last round
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512DQ__) && defined(__AVX512VL__) && !defined(PLAIN)
@@ -526,10 +579,9 @@ struct alignas(64) Walk {
     }
 };
 // ---- updates of the tree
-template <class F> static void tasks(size_t n, F f, bool small = false, size_t step = 1) { std::atomic<size_t> at{0}; parallel([&](int th) { for (size_t i; (i = at.fetch_add(step)) < n;) for (size_t j = i; j < std::min(n, i + step); j++) f(j, th); }, small || n < 2); }
 // goes through windows in order, with all beginnings of windows of the tree F that end at the same place; windows that contain one of F are left out
 struct Pass {
-    const Tree* F = &EMPTY; Builder B; Cursor cur; std::vector<El> stack = std::vector<El>(1 << 12); std::vector<u128> own; bool lost = false; int mode = 0; const u128 *x = nullptr, *xe = nullptr; u128* list = nullptr; size_t kept = 0;       // mode 0: only look, 1: build, 2: list
+    const Tree* F = &EMPTY; Builder& B; Cursor cur; std::vector<El> stack = std::vector<El>(1 << 12); std::vector<u128> own; bool lost = false; int mode = 0; const u128 *x = nullptr, *xe = nullptr; u128* list = nullptr; size_t kept = 0; Pass(Builder& b) : B(b) {}      // mode 0: only look, 1: build, 2: list
     void out(u128 k) { if (mode == 1) { while (x < xe && *x < k) B.add(*x++); B.add(k); } else if (mode == 2) *list++ = k, kept++; }
     // beginnings of windows of F that end after the first d letters of k; -1: one is complete. self: the word itself does not count
     int enter(u128 k, int d, bool self, int& h, int& left) {
@@ -591,10 +643,14 @@ static void groups(Found& k, int D, std::vector<Group>& g, std::vector<u128>& sh
     }, small);
     for (auto& x : gs) g.insert(g.end(), x.begin(), x.end()); for (auto& x : ss) sh.insert(sh.end(), x.begin(), x.end());
 }
-static void squeeze(Tree& X) { size_t o = 0; for (size_t i = 0; i < X.ch.size(); i++) if (X.ch[i].n) { if (o != i) X.ch[o] = X.ch[i]; o++; } X.ch.resize(o); X.crown(); }
+// leaves out empty chunks if there are many, then builds the top
+static void squeeze(Tree& X) {
+    const size_t P = THREADS * 4, m = X.ch.size(); std::vector<size_t> at(P + 1, 0); const bool small = m < 3000; tasks(P, [&](size_t p, int) { size_t c = 0; for (size_t i = m * p / P; i < m * (p + 1) / P; i++) c += X.ch[i].n != 0; at[p + 1] = c; }, small); for (size_t p = 0; p < P; p++) at[p + 1] += at[p];
+    if (at[P] + m / 8 < m) { Big<Chunk> o; o.alloc(at[P]); tasks(P, [&](size_t p, int) { size_t z = at[p]; for (size_t i = m * p / P; i < m * (p + 1) / P; i++) if (X.ch[i].n) o[z++] = X.ch[i]; }, small); X.ch.swap(o); } X.crown();
+}
 // the tree of the windows of k with a size below most
 static void build(Tree& X, const Found& k, const std::vector<Group>& g, int most = NONE) {
-    X.ch.assign(g.size(), Chunk()); tasks(g.size(), [&](size_t i, int th) { if (g[i].lo == g[i].hi) return; Pass& p = *pass[th]; Builder& B = p.B; Cursor& c = p.cur; c.m = -1; B.start(g[i].pre, X.D); for (size_t j = g[i].lo; j < g[i].hi; j++) { c.go(k.a[j]); if (c.sz[c.m] < most) B.add(c.path); } if (!B.n) return; X.ch[i].pre = g[i].pre; B.finish(X.ch[i]); }, k.n < 5000, 4); squeeze(X);
+    X.ch.alloc(g.size()); tasks(g.size(), [&](size_t i, int th) { X.ch[i] = Chunk(); X.ch[i].pre = g[i].pre; if (g[i].lo == g[i].hi) return; Pass& p = *pass[th]; Builder& B = p.B; Cursor& c = p.cur; c.m = -1; B.start(g[i].pre, X.D); for (size_t j = g[i].lo; j < g[i].hi; j++) { c.go(k.a[j]); if (c.sz[c.m] < most) B.add(c.path); } if (B.n) B.finish(X.ch[i]); }, k.n < 5000, 4); squeeze(X);
 }
 struct Change { size_t fresh = 0, kept = 0, gone = 0, rebuilt = 0; double t[5] = {}; };
 static FILE* order_file = nullptr; static u64 order_n = 0;
@@ -615,16 +671,16 @@ static Change update(Found& k, Bag* also = nullptr, int skip = -1) {
     for (u128 s : all) if (!F.n || !pass[0]->contains(F, s, true)) sh.push_back(s); for (auto& x : g) c.kept += x.hi - x.lo; c.kept += sh.size(); lap(1); if (order_file) write_order(k, g, sh, skip); if (also) { for (u128 s : sh) also->push(rank_of(s)); for (auto& x : g) for (size_t j = x.lo; j < x.hi; j++) also->push(k.a[j]); }
     // T with the windows of N, without those that contain one of F
     struct Job { int a, b; }; std::vector<Job> job; { size_t i = 0, j = 0; while (i < T.ch.size() || j < N.ch.size()) { const bool a = i < T.ch.size() && (j == N.ch.size() || T.ch[i].pre <= N.ch[j].pre), b = j < N.ch.size() && (i == T.ch.size() || N.ch[j].pre <= T.ch[i].pre); job.push_back({a ? (int)i : -1, b ? (int)j : -1}); i += a; j += b; } }
-    std::vector<Chunk> nc(job.size()); std::atomic<size_t> gone{0}, rebuilt{0};
+    Big<Chunk> nc; nc.alloc(job.size()); std::atomic<size_t> gone{0}, rebuilt{0};
     if (F.n || N.n) {
         tasks(job.size(), [&](size_t i, int th) {
             Pass& p = *pass[th]; p.F = &F; Chunk* a = job[i].a < 0 ? nullptr : &T.ch[job[i].a]; Chunk* b = job[i].b < 0 ? nullptr : &N.ch[job[i].b]; const size_t was = (a ? a->n : 0) + (b ? b->n : 0);
-            if (!b) { p.chunk(*a, D, false, 0); if (!p.lost) { nc[i] = *a; return; } }
+            nc[i] = Chunk(); if (!b) { p.chunk(*a, D, false, 0); if (!p.lost) { nc[i] = *a; return; } }
             rebuilt++; size_t m = 0; if (b) { if (p.own.size() < b->n) p.own.resize(b->n + b->n / 2); p.list = p.own.data(); p.chunk(*b, D, false, 2); m = p.kept; arena.release(b->at, b->words); b->words = 0; } p.x = p.own.data(); p.xe = p.x + m; p.B.start(a ? a->pre : b->pre, D); if (a) p.chunk(*a, D, false, 1); while (p.x < p.xe) p.B.add(*p.x++);
             if (a) arena.release(a->at, a->words); nc[i].pre = a ? a->pre : b->pre; if (p.B.n) p.B.finish(nc[i]); gone += was - p.B.n;       // everything is in B now, so the old piece can go first
         }, k.n + T.n + N.n < 5000, 4);
         { std::vector<u128> o; std::merge(T.sh.begin(), T.sh.end(), N.sh.begin(), N.sh.end(), std::back_inserter(o)); T.sh.clear(); for (u128 s : o) if (pass[0]->contains(F, s, false)) gone++; else T.sh.push_back(s); }
-        T.ch.swap(nc); std::vector<Chunk>().swap(nc); c.gone = gone; c.rebuilt = rebuilt; lap(2); squeeze(T); lap(3);
+        T.ch.swap(nc); nc.free(); c.gone = gone; c.rebuilt = rebuilt; lap(2); squeeze(T); lap(3);
     }
     N.clear(); N.D = D; F.clear(); if (c.kept) { N.sh = sh; build(N, k, g); } k.clear(); lap(4); return c;
 }
@@ -640,12 +696,14 @@ static void deeper(Tree& X) {
         Pass& p = *pass[th]; p.F = &EMPTY; std::vector<u128> v(X.ch[i].n); p.list = v.data(); p.chunk(X.ch[i], D, false, 2); arena.release(X.ch[i].at, X.ch[i].words); X.ch[i].words = 0;
         for (size_t a = 0; a < v.size();) { if (len_of(v[a]) <= D + 1) { ns[i].push_back(v[a++]); continue; } const u64 pre = prefix(v[a], D + 1); p.B.start(pre, D + 1); for (; a < v.size() && prefix(v[a], D + 1) == pre; a++) p.B.add(v[a]); nc[i].emplace_back(); nc[i].back().pre = pre; p.B.finish(nc[i].back()); }
     }, X.n < 5000);
-    std::vector<Chunk> c; for (auto& x : nc) c.insert(c.end(), x.begin(), x.end()); X.ch.swap(c); for (auto& x : ns) X.sh.insert(X.sh.end(), x.begin(), x.end()); std::sort(X.sh.begin(), X.sh.end()); X.D = D + 1; X.crown();
+    { size_t n = 0; for (auto& x : nc) n += x.size(); Big<Chunk> c; c.alloc(n); n = 0; for (auto& x : nc) for (Chunk& y : x) c[n++] = y; X.ch.swap(c); } for (auto& x : ns) X.sh.insert(X.sh.end(), x.begin(), x.end()); std::sort(X.sh.begin(), X.sh.end()); X.D = D + 1; X.crown();
 }
-// how many letters the windows of a chunk should have in common: chunks of about a thousand windows
+// how many letters the windows of a chunk should have in common: a window should see about GROUP windows in its chunk
+static int GROUP = 10000;
 static int depth_for(const std::vector<Bag*>& bags) {
-    size_t n = 0; for (Bag* g : bags) n += g->size(); if (n < 20000) return 1; std::vector<u64> s; const size_t every = n / 20000; size_t left = every / 2; for (Bag* g : bags) for (size_t i = 0; i < g->b.size(); i++) { const size_t m = g->len(i); size_t j = left; for (; j < m; j += every) s.push_back(g->part(i)[j]); left = j - m; }
-    std::sort(s.begin(), s.end()); for (int D = 1; D < 12; D++) { double pairs = 0; for (size_t i = 0; i < s.size();) { Cursor c; c.go(s[i]); const u64 hi = c.m >= D ? c.hi[D] : s[i] + 1; size_t j = i; while (j < s.size() && s[j] < hi) j++; pairs += (double)(j - i) * (j - i - 1); i = j; } if (pairs / s.size() / (s.size() - 1) * n < 4000) return D; } return 12;
+    size_t n = 0; for (Bag* g : bags) n += g->size(); if (n < 10000) return 1; std::vector<u64> s; const size_t every = n / 10000; size_t left = every / 2; for (Bag* g : bags) for (size_t i = 0; i < g->b.size(); i++) { const size_t m = g->len(i); size_t j = left; for (; j < m; j += every) s.push_back(g->part(i)[j]); left = j - m; }
+    std::sort(s.begin(), s.end()); Cursor c; double pairs[14] = {}; int run[14] = {}; for (size_t i = 0; i <= s.size(); i++) { const int same = i < s.size() ? c.go(s[i]) : -1; for (int D = 1; D < 13; D++) if (same >= D) run[D]++; else pairs[D] += (double)run[D] * (run[D] - 1), run[D] = i < s.size(); }
+    for (int D = 1; D < 12; D++) if (pairs[D] / s.size() / (s.size() - 1) * n < GROUP) return D; return 12;
 }
 static void deepen(int D, size_t more) { while (T.D < 12 && (T.D < D || (T.ch.size() && (T.n + N.n + more) / T.ch.size() > 2000 && T.n / T.ch.size() > 1000))) { if (N.D != T.D) die("trees"); deeper(T); deeper(N); } }
 static void verify(const char* when) {                        // T against its own list: every window can be read from the root, sizes are right
@@ -662,7 +720,13 @@ static void setup(int smax) {
     SMAX = smax; CTX = SB; WC = SA; WO = SA + SB; WL = std::max(WO, WC); M = 0; for (int o = 0; o < W; o++) for (int r = 0; r < W; r++) for (int up = 0; up <= 60; up++) { int down = o + up - r; if (down >= 0 && CTX * o + WO * up + WC * down <= SMAX) M = std::max(M, up + down); } if (M > MAXM) die("windows too long");
 }
 static size_t resident() { FILE* f = fopen("/proc/self/statm", "r"); long a = 0, b = 0; if (f) { if (fscanf(f, "%ld %ld", &a, &b) != 2) b = 0; fclose(f); } return (size_t)b * sysconf(_SC_PAGESIZE); }
-static double peak() { struct rusage r; getrusage(RUSAGE_SELF, &r); return r.ru_maxrss * 1024e-9; }
+static double peak() { struct rusage r; getrusage(RUSAGE_SELF, &r); 
+#ifdef __APPLE__
+    return r.ru_maxrss * 1e-9;
+#else
+    return r.ru_maxrss * 1024e-9;
+#endif
+}
 // ---- rounds
 static std::vector<Walk*> walk; static double tw, ts, tu[5], tsmall; static u64 emitted; static Stat total; static int rounds, small_rounds, logs = 1, checks = 0;
 static bool has_win(const Found& k) { for (int o = 0; o < W; o++) if (k.n && is_in(k, croot[o])) return true; return false; }        // a window without letters
@@ -674,7 +738,7 @@ struct Inside { Level& L; bool b; int at; Inside(int lv) : L(*lev[lv]), b(below_
 static bool finish_level(int lv, Bag* also);
 // one walk and the update; lv = number of smaller levels
 static Round round(int lv, bool full, int from, int to, Bag* also) {
-    Round R; const double t0 = now(); int depth = 0; if (THREADS > 1) for (depth = 1; depth <= T.D && T.top.nodes[depth] < 100ull * THREADS; depth++) ; ticket = 0; LEAST = std::min(T.least, N.least); LEASTNEW = N.least; for (auto w : walk) w->lows = lv; parallel([&](int th) { walk[th]->run(full, depth); });
+    Round R; const double t0 = now(); int depth = 0; if (THREADS > 1) for (depth = 1; depth <= T.D && T.nodes[depth] < 100ull * THREADS; depth++) ; ticket = 0; LEAST = std::min(T.least, N.least); LEASTNEW = N.least; for (auto w : walk) w->lows = lv; parallel([&](int th) { walk[th]->run(full, depth); }, false, full ? 1 << 20 : 1 + N.n / 16);
     if (full) Walk::immediate(from, to, [&](const Word& w) { const u128 k = encode(w); if (T.n && pass[0]->contains(T, k, false)) return; const u64 v = rank_of(k); walk[0]->found(v, v, size_of(w)); });
     std::vector<Bag*> bags; for (int i = 0; i < THREADS; i++) bags.push_back(walk[i]->out), R.st.add(walk[i]->st); const double t1 = now(); bool win = false; if (lv) { Bag* up = &lev[lv - 1]->up; win = finish_level(lv - 1, up); bags.push_back(up); }
     const double t2 = now(); Found k; if (!win) { size_t n = 0; for (Bag* g : bags) n += g->size(); deepen(depth_for(bags), n); gather(bags, T.D, k); win = has_win(k); } else for (Bag* g : bags) g->clear();
@@ -697,9 +761,13 @@ int main(int argc, char** argv) {
     for (int i = 4; i < argc; i++) { const char* a = argv[i]; auto val = [&](const char* k) { size_t n = strlen(k); return strncmp(a, k, n) ? nullptr : a + n; }; const char* v;
         if ((v = val("board="))) SA = 0, SB = 1, last = atoi(v) - 1; else if ((v = val("ends="))) SA = 1, SB = 0, last = atoi(v); else if ((v = val("size="))) { if (sscanf(v, "%d,%d,%d", &SA, &SB, &last) != 3) die("size=A,B,S"); }
         else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("first="))) { gaps.clear(); for (const char* p = v; *p;) { const int g = atoi(p); if (g > 0) gaps.push_back(g); while (*p && *p++ != ',') ; } } else if ((v = val("load="))) load = v; else if ((v = val("save="))) savef = v; else if ((v = val("order="))) order = v; else if ((v = val("log="))) logs = atoi(v); else if ((v = val("check="))) checks = atoi(v);
-        else if ((v = val("numa="))) { unsigned long have[16] = {}; int mode; if (syscall(SYS_get_mempolicy, &mode, have, 1024, 0, 4 /* allowed nodes */) == 0) syscall(SYS_set_mempolicy, 3 /* interleave */, have, 1024); }
+        else if ((v = val("group="))) GROUP = atoi(v); else if ((v = val("numa="))) {
+#ifdef __linux__
+            unsigned long have[16] = {}; int mode; if (syscall(SYS_get_mempolicy, &mode, have, 1024, 0, 4 /* allowed nodes */) == 0) syscall(SYS_set_mempolicy, 3 /* interleave */, have, 1024);
+#endif
+        }
         else { fprintf(stderr, "unknown option %s\n", a); return 2; } }
-    if (W < 2 || W > MAXW || K < W || K > MAXK || THREADS < 1) die("sizes out of range"); setvbuf(stdout, nullptr, _IOLBF, 0); arena.open(); for (int i = 0; i < THREADS; i++) walk.push_back(new Walk), pass.push_back(new Pass); T.clear(); N.clear(); EMPTY.clear(); std::sort(gaps.rbegin(), gaps.rend()); if (gaps.size() > LEVELS) die("too many levels");
+    if (W < 2 || W > MAXW || K < W || K > MAXK || THREADS < 1) die("sizes out of range"); setvbuf(stdout, nullptr, _IOLBF, 0); arena.open(); pool.open(THREADS); for (int i = 0; i < THREADS; i++) builder.push_back(new Builder), walk.push_back(new Walk), pass.push_back(new Pass(*builder[i])); T.clear(); N.clear(); EMPTY.clear(); std::sort(gaps.rbegin(), gaps.rend()); if (gaps.size() > LEVELS) die("too many levels");
     setup(last); const int top_m = M; if (!count_tables(top_m)) die("numbers too large"); if (order) { if (!build_tables(top_m)) die("numbers too large for order="); order_file = fopen(order, "wb"); u64 h[8] = {}; if (!order_file || fwrite(h, 8, 8, order_file) != 8) die("cannot write the order file"); }
     if (!from) from = last;
     if (load) { FILE* in = fopen(load, "rb"); u64 h[8]; if (!in || fread(h, 8, 8, in) != 8 || h[0] != (u64)W || h[1] != (u64)K || h[3] != (u64)SA || h[4] != (u64)SB || (int)h[5] > last) die("load: other sizes"); if (!build_tables(h[2])) die("load"); std::vector<Bag> v(THREADS); std::vector<Bag*> vp; for (auto& x : v) vp.push_back(&x);
