@@ -1,11 +1,13 @@
 # Backward solvers
 
-Can Builder force 9 colours with cliques of 5? He loses on boards 8 to 13, and on board 14 if he keeps at most 6 maximal
-cliques. Larger boards are open.
+Settled on 29 December 2026: Builder can force 9 colours with cliques of 5. The strategy file was found by the
+newer solver in `windows/` on branch `claude/project-thread-13r1gc`, not by the programs here.
+
+These programs show that Builder loses on boards 8 to 13, and on board 14 if he keeps at most 6 maximal cliques.
 
 Written by Claude on 27 and 28 December 2026. Nobody else has reviewed these programs, and they use no
 code from `rust/` or `cxx/`. They write no files unless you ask with `state=` or `strategy=`.
-Boards 12 and 13 had no closing check.
+Board 12 passed its closing check on 29 December (0 violations). Board 13 has none: that run was stopped.
 
 ## Build and test
 
@@ -16,22 +18,20 @@ Boards 12 and 13 had no closing check.
 
 `wide.cpp`, which works in rounds, gave the same two counts.
 
-## Next: closing checks of boards 12 and 13
+## Closing checks
 
-The losses on boards 12 and 13 have no closing check yet. `check` tests every position that is not won.
+`check` tests every position that is not won. Board 12 took 33 minutes on 72 threads and passed.
 
-    nice -n 19 ./big 5 9 12 $(nproc) check count    # 1.7 GiB, about an hour on 72 threads (a guess)
-    nice -n 19 ./big 5 9 13 $(nproc) check count    # 29 GiB, about 16 to 20 hours (a guess)
+    nice -n 19 ./big 5 9 12 $(nproc) check count    # 1.7 GiB: 716976009 winning states, 0 violations
+    nice -n 19 ./big 5 9 13 $(nproc) check count    # 29 GiB, about 15 to 17 hours (an estimate, never finished)
 
-Both must end with `0 violations`. The won positions must be 716976009 on board 12 and 35562162123 on board 13.
-On board 10 the check took 73 s on 4 cores and passed. It uses the same move rules as the solver, so it
-cannot find a mistake in those rules.
+The check uses the same move rules as the solver, so it cannot find a mistake in those rules.
 
 ## Climbing from board 12: no win found (29 December)
 
 `climb.cpp` solves a board completely, searches forward from small lost positions into the
 known wins on boards of up to 15 intervals, spreads what it finds backwards, and repeats.
-On 72 threads all 8 rounds took 2 h 4 min. This proves nothing about 8 or 9.
+On 72 threads all 8 rounds took 2 h 4 min. It proved nothing.
 
     ./climb 4 7 6 $(nproc) top=12 roots=5-5 nodes=2000 rounds=3    # 2 core minutes, must end with: Builder WINS
 
