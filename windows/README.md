@@ -76,6 +76,41 @@ Times are for 4 cores. The numbers change a little from run to run, because the 
   windows. By then the windows with at most 14 end points were enough: `pick` took them from the order file, a search with `ends=14` got from them to the
   empty board in one second, and `join` put the two order files together.
 
+## 11 colours with cliques of 6: open
+
+State of 29 December 2026, 22:30. 11 is the most that is possible (2 * 6 - 1), so this is the first clique size for which the answer is not known.
+
+- With at most 25 free end points Builder loses: 8,346,296,895 smallest windows (`graph.cpp` of branch `claude/project-thread-q8qdk2`, 24 minutes and
+  11.3 GB on 4 cores). That does not settle the question.
+- A win looks more likely than a loss, but at a much larger limit. Take the smallest `ends=` with which some window wins that has nowhere more than `d`
+  intervals above each other:
+
+  | cliques, colours | d = 6 | 5 | 4 | 3 | 2 | 1 | empty board |
+  |---|---|---|---|---|---|---|---|
+  | 4, 7 | | | | 6 | 8 | 9 | 9 |
+  | 5, 9 | | | 8 | 12 | 13 | 16 | 20 |
+  | 6, 11 | | 10 | 16 | 18 | 22 | more than 25 | more than 25 |
+  | 7, 13 | 12 | 20 | 24 | | | | |
+
+  The steps are regular, and the first windows that win are rows of separate cliques P Q P Q ... with `d` colours each. Above such a row every interval that
+  spans a gap meets all `2d` colours, so Builder plays the game for cliques of `w - d` there. (He has less freedom above a row than on an empty board,
+  because no interval may contain another one. So this is a picture, not a proof.) If the steps go on like this, 6 11 wins with about 32 to 45 end points. A
+  list for one more end point has 3.2 times as many nodes and 4.5 times as many windows, so a plain list will not get there.
+- One small window is as good as the empty board. If `A[aBCDEFA]bcdefa` counts as won (a full clique B C D E F A, and right before it a separate
+  interval of the same colour A), the empty board wins with `ends=13` in 0.02 seconds. For 5 9 the same holds for `A[aBCDEA]bcdea` and `ends=10`.
+
+### Two equal neighbours always win
+
+Let n = w - 1. Take two neighbouring cliques of n intervals, p1 ... pn and q1 ... qn, separate from each other and with nothing in between. If they have the
+same colours in the same order, Builder gets 2w - 1 colours, for every w:
+
+He puts Z1, Z2, ..., Zw between them, from left to right. Zi meets pi ... pn, all Z before it, and q1 ... q(i-1). So it meets every one of the n colours once
+(the colours 1 to i-1 at the q's, the colours i to n at the p's) and all earlier Z. Its colour must be new. At the end there are n + w = 2w - 1 colours, and no
+point lies in more than w intervals.
+
+So an Algorithm that looks only at the connected part of the board around the new interval, like First-Fit, never does better than 2w - 1: Builder makes the same
+clique twice. An Algorithm that saves a colour has to colour neighbouring cliques differently.
+
 ## Idea
 
 A board is a word: every interval gives a left end and, later, a right end. Intervals close in the order in which they
@@ -194,3 +229,9 @@ Tested on 29 December, so that nobody has to try them again:
 - Other ways to write a window. Windows with the same ending can share it in memory (5 times fewer nodes for 5 9, 11 to 16 times for 7 12), so the order and the
   names of the letters matter. The present ones are the best of four; the others need 15 to 90% more nodes. Letting the shared part rename
   the colours saves only 10% more.
+- Fewer moves for Builder (changed copies of `graph.cpp`). Every insert as long as possible at both ends: up to 300 times fewer nodes, but Builder loses (4 7 up to 22 end
+  points, 6 10 up to 20, 8 13 up to 19, 5 9 up to 22). As long as possible at one end at least: 4 7 wins with 10 and 6 10 with 13, but 8 13 loses with 16 and 5 9 with 20.
+  Both ends, but only in windows with more than L letters: the win stays from L = 8 on for 4 7, 10 for 6 10, 13 for 8 13, more than 17 for 5 9, and the list gets only 2
+  to 3 times smaller. "No colour twice", "few colours left", "cannot be made to meet one more colour": the same picture. Bad moves are not the reason for the long lists.
+- Rows of separate cliques only, or boards that grow only at the right end (there the Algorithm survives for ever with 8 to 389 states).
+- A search forward from one window with the list as its last step and an order of moves learned from the proof for 5 9. It does not find proofs 15 moves deep.
