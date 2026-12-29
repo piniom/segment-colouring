@@ -11,6 +11,7 @@
 //
 // A round = one walk over all boards that can use a window found in the round before + an update of the tree.
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <immintrin.h>
@@ -62,14 +63,17 @@ static std::string text(const Word& w) { std::string s; u8 q[MAXM + MAXW]; int c
 // the numbering of the files of win2.cpp and win3.cpp (colours by first appearance)
 struct Off { u64 close, one; };
 static u64 cnt_[MAXW + 2][MAXK + 2][MAXM + 2]; static Off off_[MAXW + 2][MAXK + 2][MAXM + 2]; static u64 root_[MAXW + 2]; static int file_m = -1;
+// how many words of at most m letters there are for a left cut with o open intervals (with or without the shorter ones), without overflow
+static long double words(int m, bool shorter) {
+    static long double c[2][MAXW + 2][MAXK + 2]; for (auto& x : c[0]) for (auto& y : x) y = 1; for (int l = 1; l <= m; l++) for (int h = 0; h <= W; h++) for (int u = h; u <= K; u++) { auto& p = c[(l - 1) & 1]; c[l & 1][h][u] = (shorter ? 1 : 0) + (h ? p[h - 1][u] : 0) + (h < W ? (u - h) * p[h + 1][u] + (u < K ? p[h + 1][u + 1] : 0) : 0); }
+    long double s = 0; for (int o = 0; o < W; o++) s += c[m & 1][o][o]; return s;
+}
 static bool build_tables(int m) {
-    if (file_m == m) return true; auto big = [](u64 a, u64 b) { return b && a > (1ull << 60) / b; };
-    for (int h = 0; h <= W; h++) for (int u = 0; u <= K; u++) cnt_[h][u][0] = 1;
+    if (file_m == m) return true; if (words(m, false) > 2.8e17L) return false; for (int h = 0; h <= W; h++) for (int u = 0; u <= K; u++) cnt_[h][u][0] = 1;      // < 2^58; states that no word reaches may overflow
     for (int r = 1; r <= m; r++) for (int h = 0; h <= W; h++) for (int u = h; u <= K; u++) {
-        u64 c = h ? cnt_[h - 1][u][r - 1] : 0, o = h < W ? cnt_[h + 1][u][r - 1] : 0; off_[h][u][r] = {c, o}; if (big(o, u - h + 1)) return false;
-        cnt_[h][u][r] = c + (h < W ? (u - h) * o + (u < K ? cnt_[h + 1][u + 1][r - 1] : 0) : 0); if (cnt_[h][u][r] >> 59) return false;
+        u64 c = h ? cnt_[h - 1][u][r - 1] : 0, o = h < W ? cnt_[h + 1][u][r - 1] : 0; off_[h][u][r] = {c, o}; cnt_[h][u][r] = c + (h < W ? (u - h) * o + (u < K ? cnt_[h + 1][u + 1][r - 1] : 0) : 0);
     }
-    u64 at = 0; for (int h = 0; h < W; h++) { root_[h] = at; at += cnt_[h][h][m]; } root_[W] = at; file_m = m; return !(at >> 58);
+    u64 at = 0; for (int h = 0; h < W; h++) { root_[h] = at; at += cnt_[h][h][m]; } root_[W] = at; file_m = m; return true;
 }
 static u64 old_rank(const Word& w) {
     int nm[32], u = 0; std::fill(nm, nm + 32, -1); u8 q[MAXM + MAXW]; int cl = 0, n = w.o, h = w.o; for (int i = 0; i < n; i++) { q[i] = i; nm[i] = u++; } u32 open = below(n); u64 v = root_[w.o];
@@ -80,27 +84,78 @@ static void old_unrank(u64 key, Word& w) {
     w.m = key & 31; u64 v = key >> 5; int o = 0; while (root_[o + 1] <= v) o++; v -= root_[o]; w.o = o; int h = o, u = o; u32 open = (1u << o) - 1; u8 q[MAXM + MAXW]; int cl = 0, n = o; for (int i = 0; i < o; i++) q[i] = i;
     for (int i = 0; i < w.m; i++) { const Off& f = off_[h][u][file_m - i]; if (v < f.close) { w.a[i] = -1; open &= ~(1u << q[cl++]); h--; continue; } v -= f.close; int j = f.one ? (int)std::min<u64>(v / f.one, u - h) : 0, c; v -= j * f.one; if (j < u - h) { int z = j; for (c = 0;; c++) if (!(open >> c & 1) && z-- == 0) break; } else c = u++; w.a[i] = c; open |= 1u << c; q[n++] = c; h++; }
 }
-// ---- memory: one long range of addresses, handed out in segments; a place is the index of an 8-byte word
+// ---- windows as numbers of 64 bits in the order of the tree: a window comes right before all windows that begin with it
+struct Cnt { u64 c0, c1; };                                   // windows that can follow a right end, a left end with a known colour
+static u64 all_[MAXM + 2][MAXW + 2][MAXK + 2]; static Cnt ctab[MAXM + 2][MAXW + 1][MAXK + 1]; static u64 croot[MAXW + 2]; static int CM = -1;      // CM = most letters
+static bool count_tables(int m) {
+    if (words(m, true) > 1.8e19L) return false; for (int h = 0; h <= W; h++) for (int u = 0; u <= K; u++) all_[0][h][u] = 1;
+    for (int l = 1; l <= m; l++) for (int h = 0; h <= W; h++) for (int u = h; u <= K; u++) { const u64 c = h ? all_[l - 1][h - 1][u] : 0, o = h < W ? all_[l - 1][h + 1][u] : 0, n = h < W && u < K ? all_[l - 1][h + 1][u + 1] : 0; ctab[l][h][u] = {c, o}; all_[l][h][u] = 1 + c + (u - h) * o + n; }
+    u64 at = 0; for (int o = 0; o < W; o++) { croot[o] = at; at += all_[m][o][o]; } croot[W] = at; CM = m; return true;
+}
+static u64 rank_of(u128 k) { const int o = open_of(k), m = len_of(k); u64 v = croot[o]; int h = o, u = o; for (int i = 0; i < m; i++) { const int r = letter(k, i); if (!r) v++, h--; else { const Cnt& c = ctab[CM - i][h][u]; v += 1 + c.c0 + (r - 1) * c.c1; u += r > u - h; h++; } } return v; }
+static u64 rank_of(const Word& w) {                           // other colours may have any names below 32
+    u8 L[40]; int u = w.o, h = w.o; for (int i = 0; i < u; i++) L[i] = u - 1 - i; u64 v = croot[w.o];
+    for (int i = 0; i < w.m; i++) { if (w.a[i] < 0) { v++; h--; continue; } int at = h; while (at < u && L[at] != w.a[i]) at++; const Cnt& c = ctab[CM - i][h][u]; v += 1 + c.c0 + (at - h) * c.c1; if (at == u) u++; for (int j = at; j > 0; j--) L[j] = L[j - 1]; L[0] = w.a[i]; h++; }
+    return v;
+}
+// goes through sorted numbers and gives the windows; keeps the way from the left cut to the last one
+struct Cursor {
+    u64 lo[MAXM + 2], hi[MAXM + 2]; i8 h[MAXM + 2], u[MAXM + 2]; int sz[MAXM + 2], m = -1; u128 path = 0;
+    int go(u64 v) {                                           // returns the number of letters in common with the window before, -1: other left cut
+        int l = m; while (l >= 0 && !(v >= lo[l] && v < hi[l])) l--; const int same = l;
+        if (l < 0) { int o = 0; while (croot[o + 1] <= v) o++; l = 0; lo[0] = croot[o]; hi[0] = croot[o + 1]; h[0] = u[0] = o; sz[0] = CTX * o; path = (u128)o << 124; } else path = l ? path >> (124 - 4 * l) << (124 - 4 * l) : path >> 124 << 124;
+        while (lo[l] != v) {
+            const Cnt& c = ctab[CM - l][(int)h[l]][(int)u[l]]; u64 x = v - lo[l] - 1; if (x < c.c0) { lo[l + 1] = lo[l] + 1; hi[l + 1] = lo[l + 1] + c.c0; h[l + 1] = h[l] - 1; u[l + 1] = u[l]; sz[l + 1] = sz[l] + WC; l++; continue; }
+            x -= c.c0; const int closed = u[l] - h[l]; int r = 0; while (r < closed && x >= c.c1) x -= c.c1, r++; lo[l + 1] = v - x; const bool fresh = r == closed; hi[l + 1] = lo[l + 1] + (fresh ? all_[CM - l - 1][h[l] + 1][u[l] + 1] : c.c1); h[l + 1] = h[l] + 1; u[l + 1] = u[l] + fresh; sz[l + 1] = sz[l] + WO; path = put(path, l, r + 1); l++;
+        }
+        m = l; path |= (u32)m; return same;
+    }
+    u128 key() const { return path; }
+};
+static u64 first_with(u64 v, int D) { Cursor c; c.go(v); return c.lo[std::min(D, c.m)]; }        // the first number with the same first D letters
+// ---- memory: one long range of addresses in units of 2 MB; a place is the index of an 8-byte word. A unit holds pieces of one size; there are 16 sizes between
+// one power of two and the next, so at most 6% of a piece is lost, and a piece that is given back is used again at once
 static u64* MEM;
 static struct Arena {
-    static constexpr size_t SPACE = 1ull << 38; int lg = 21; size_t seg, top = 0; std::vector<std::atomic<i64>> live; std::vector<u32> freed; std::mutex mu; struct alignas(64) Cur { i64 s = -1; size_t at = 0; }; std::vector<Cur> cur; std::atomic<i64> used{0};
-    void open() { seg = 1ull << lg; void* p = mmap(nullptr, SPACE * 8 + (2 << 20), PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); if (p == MAP_FAILED) die("no address space"); MEM = (u64*)(((u64)p + (2 << 20) - 1) & ~((2ull << 20) - 1)); live = std::vector<std::atomic<i64>>(SPACE >> lg); cur.resize(THREADS); }
-    size_t take(size_t n) { if (n == 1 && !freed.empty()) { size_t s = freed.back(); freed.pop_back(); return s; } size_t s = top; top += n; if (top > live.size()) die("out of address space"); if (mprotect(MEM + (s << lg), n * seg * 8, PROT_READ | PROT_WRITE)) die("out of memory"); madvise(MEM + (s << lg), n * seg * 8, MADV_HUGEPAGE); return s; }
-    void drop(size_t s, i64 words) { if (live[s].fetch_sub(words) == words) { std::lock_guard<std::mutex> g(mu); freed.push_back(s); } }
-    u64 alloc(int th, size_t words) {
-        used += words; if (words > seg) { size_t n = (words + seg - 1) >> lg, s; { std::lock_guard<std::mutex> g(mu); s = take(n); } for (size_t i = 0; i < n; i++) live[s + i] = std::min(seg, words - i * seg); return s << lg; }
-        Cur& c = cur[th]; if (c.s < 0 || c.at + words > seg) { if (c.s >= 0) drop(c.s, seg); std::lock_guard<std::mutex> g(mu); c.s = take(1); c.at = 0; live[c.s] = seg; }
-        u64 p = ((u64)c.s << lg) + c.at; c.at += words; live[c.s] += words; return p;
+    static constexpr int UL = 18; static constexpr size_t UNIT = 1ull << UL, UNITS = 1ull << 22, LARGE = UNIT / 2, STEP = 32; static constexpr u32 NIL = ~0u;
+    struct Unit { u32 next, prev, head, live, bump, cls; }; struct alignas(64) Class { std::mutex mu; u32 first = NIL; }; Unit* unit = nullptr; Class cls[256]; std::mutex mu; std::vector<u32> pool; size_t top = 0, ready = 0; std::atomic<i64> used{0};
+    template <class A> static A* room(size_t bytes, int prot) { void* p = mmap(nullptr, bytes, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); if (p == MAP_FAILED) die("no address space"); return (A*)p; }
+    void open() { MEM = (u64*)(((u64)room<char>(UNITS * UNIT * 8 + (2 << 20), PROT_NONE) + (2 << 20) - 1) & ~((2ull << 20) - 1)); unit = room<Unit>(UNITS * sizeof(Unit), PROT_READ | PROT_WRITE); }
+    static int class_of(size_t words) { const size_t x = (words + 7) >> 3; if (x < 16) return (int)x; const int e = 59 - __builtin_clzll(x); const size_t m = (x + (1ull << e) - 1) >> e; return 16 * e + (int)m; }      // 16 <= m <= 32
+    static size_t size_of_class(int c) { if (c < 16) return c * 8; const int e = c / 16 - 1; return (size_t)(c % 16 + 16) << (e + 3); }
+    // n units that follow one another
+    u32 take(size_t n) {
+        std::lock_guard<std::mutex> g(mu); if (n == 1 && !pool.empty()) { u32 u = pool.back(); pool.pop_back(); return u; } const size_t s = top; top += n; if (top > UNITS) die("out of address space");
+        if (top > ready) { const size_t to = std::min(UNITS, std::max(top, ready + STEP)); if (mprotect(MEM + (ready << UL), (to - ready) * UNIT * 8, PROT_READ | PROT_WRITE)) die("out of memory"); madvise(MEM + (ready << UL), (to - ready) * UNIT * 8, MADV_HUGEPAGE); ready = to; } return (u32)s;
     }
-    void release(u64 p, size_t words) { if (!words) return; used -= words; if (words > seg) { for (size_t i = 0; i << lg < words; i++) drop((p >> lg) + i, std::min(seg, words - (i << lg))); } else drop(p >> lg, words); }
-    bool sparse(u64 p) const { const i64 l = live[p >> lg]; return l < (i64)(seg / 2); }
+    void give(u32 u, size_t n, bool empty = false) { if (n > 1 || empty) madvise(MEM + ((u64)u << UL), n * UNIT * 8, MADV_DONTNEED); std::lock_guard<std::mutex> g(mu); for (size_t i = 0; i < n; i++) pool.push_back(u + (u32)i); }
+    void unlink(Class& C, u32 u) { Unit& U = unit[u]; if (U.prev != NIL) unit[U.prev].next = U.next; else C.first = U.next; if (U.next != NIL) unit[U.next].prev = U.prev; U.next = U.prev = NIL; }
+    void link(Class& C, u32 u) { Unit& U = unit[u]; U.prev = NIL; U.next = C.first; if (C.first != NIL) unit[C.first].prev = u; C.first = u; }
+    u64 alloc(size_t words) {
+        used += words; if (words > LARGE) return (u64)take((words + UNIT - 1) >> UL) << UL;
+        const int c = class_of(words); const size_t z = size_of_class(c); Class& C = cls[c]; std::lock_guard<std::mutex> g(C.mu); u32 u = C.first; if (u == NIL) { u = take(1); unit[u] = Unit{NIL, NIL, NIL, 0, 0, (u32)c}; link(C, u); }
+        Unit& U = unit[u]; const u64 at = (u64)u << UL; u32 s; if (U.head != NIL) { s = U.head; U.head = (u32)MEM[at + s * z]; } else s = U.bump++; if (++U.live == UNIT / z) unlink(C, u); return at + s * z;
+    }
+    void release(u64 p, size_t words) {
+        if (!words) return; used -= words; if (words > LARGE) { give((u32)(p >> UL), (words + UNIT - 1) >> UL); return; }
+        const u32 u = (u32)(p >> UL); Unit& U = unit[u]; const int c = U.cls; const size_t z = size_of_class(c); Class& C = cls[c]; std::lock_guard<std::mutex> g(C.mu); if (U.live == UNIT / z) link(C, u); MEM[p] = U.head; U.head = (u32)((p & (UNIT - 1)) / z); if (!--U.live && (U.next != NIL || U.prev != NIL)) unlink(C, u), give(u, 1);
+    }
+    double held() const { return (double)(top - pool.size()) * UNIT * 8; }
 } arena;
 // large arrays; pages are first touched by the threads that fill them
-template <class T> struct Big { T* p = nullptr; size_t n = 0, cap = 0; void alloc(size_t c) { free(); n = c; cap = std::max<size_t>(c * sizeof(T), 1); p = (T*)mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); if (p == MAP_FAILED) die("out of memory"); if (cap > 4 << 20) madvise(p, cap, MADV_HUGEPAGE); } void free() { if (p) munmap(p, cap); p = nullptr; n = cap = 0; } T& operator[](size_t i) { return p[i]; } const T& operator[](size_t i) const { return p[i]; } ~Big() { free(); } Big() {} Big(const Big&) = delete; void swap(Big& o) { std::swap(p, o.p); std::swap(n, o.n); std::swap(cap, o.cap); } };
+template <class T> struct Big { T* p = nullptr; size_t n = 0, cap = 0; void alloc(size_t c, bool huge = true) { free(); n = c; cap = std::max<size_t>(c * sizeof(T), 1); p = (T*)mmap(nullptr, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); if (p == MAP_FAILED) die("out of memory"); madvise(p, cap, huge && cap > 4 << 20 ? MADV_HUGEPAGE : MADV_NOHUGEPAGE); } void free() { if (p) munmap(p, cap); p = nullptr; n = cap = 0; } T& operator[](size_t i) { return p[i]; } const T& operator[](size_t i) const { return p[i]; } ~Big() { free(); } Big() {} Big(const Big&) = delete; void swap(Big& o) { std::swap(p, o.p); std::swap(n, o.n); std::swap(cap, o.cap); } };
+// a list of numbers whose length is not known before; it takes whole units
+struct Bag {
+    static constexpr size_t N = Arena::UNIT; std::vector<u32> b; u64 *at = nullptr, *end = nullptr;
+    void push(u64 x) { if (at == end) more(); *at++ = x; } void more() { b.push_back(arena.take(1)); at = MEM + ((u64)b.back() << Arena::UL); end = at + N; }
+    size_t size() const { return b.size() * N - (end - at); } size_t len(size_t i) const { return i + 1 < b.size() ? N : N - (end - at); } const u64* part(size_t i) const { return MEM + ((u64)b[i] << Arena::UL); }
+    void drop(size_t i) { if (b[i] != Arena::NIL) arena.give(b[i], 1, true); b[i] = Arena::NIL; } void clear() { for (size_t i = 0; i < b.size(); i++) drop(i); b.clear(); at = end = nullptr; }
+    template <class F> void each(F f) const { for (size_t i = 0; i < b.size(); i++) for (size_t j = 0, m = len(i); j < m; j++) f(part(i)[j]); } Bag() {} Bag(const Bag&) = delete;
+};
 // ---- the tree. A node is one 8-byte word: 14 numbers of 4 bits, one per letter: 0 = with this letter a stored window is complete, 15 = no stored window goes on
 // like this, else 1 + the least size that is still needed after it (at most 14); a new colour of the window stands for every colour that is not in it, so its
 // number is repeated for all higher letters. The last 8 bits are the place of the children (only those that go on), counted from the start given by the line.
-// A line has 64 bytes: the place where the children of this line begin + 7 nodes. The children of a node lie in one line, or in two if there are more than 7.
+// A line has 64 bytes: the place where the children of this line begin + 7 nodes. The children of a node lie side by side, in one line or in two (place_of can't step over a whole line).
 static constexpr u64 ALL15 = (1ull << 56) - 1;
 static inline __m128i spread(u64 v) { const __m128i x = _mm_cvtsi64_si128((i64)v), f = _mm_set1_epi8(15); return _mm_or_si128(_mm_unpacklo_epi8(_mm_and_si128(x, f), _mm_and_si128(_mm_srli_epi16(x, 4), f)), _mm_set_epi8(15, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); }
 static inline u32 bits(__m128i x) { return (u32)_mm_movemask_epi8(x); }
@@ -134,7 +189,7 @@ struct Builder {
     void grow(Level& L, size_t need) { if (need <= L.cap) return; size_t nc = std::max<size_t>(512, L.cap * 2); while (nc < need) nc *= 2; u64* np = (u64*)aligned_alloc(64, nc * 8); if (!np) die("out of memory"); if (L.p) memcpy(np, L.p, L.cap * 8); ::free(L.p); L.p = np; L.cap = nc; }
     // a block of c nodes goes to level d; returns its place in the list of the level
     template <class F> u64 write(int d, int c, F node) {
-        Level& L = lv[d]; if (!c) return L.at; if (!(L.at & 7)) L.at++; else if ((L.at & 7) != 1 && (L.at & 7) + c > 8) L.at = (L.at | 7) + 2; grow(L, (L.at | 7) + 9); const u64 at = L.at; nodes[d] += c;
+        Level& L = lv[d]; if (!c) return L.at; if (!(L.at & 7)) L.at++; if ((L.at & 7) + c > 15) L.at = (L.at | 7) + 2; grow(L, (L.at | 7) + 9); const u64 at = L.at; nodes[d] += c;
         for (int i = 0; i < c; i++, L.at++) { if (!(L.at & 7)) L.at++; u64 v, to; node(i, v, to); u64* l = L.p + (L.at & ~(size_t)7); if ((L.at & 7) == 1) l[0] = to; l[L.at & 7] = v | (to - l[0]) << 56; } return at;
     }
     void close(int d) {                                       // the node at depth d is complete
@@ -155,32 +210,32 @@ struct Builder {
     void move(int from, int to, const u64* start) {           // levels from..to go to their final place, the next level begins at start[d + 1]
         for (int d = from; d <= to; d++) { const size_t w = used(lv[d]); u64* q = MEM + start[d]; for (size_t i = 0; i < w; i += 8) { const __m256i* p = (const __m256i*)(lv[d].p + i); _mm256_store_si256((__m256i*)(q + i), _mm256_load_si256(p)); _mm256_store_si256((__m256i*)(q + i + 4), _mm256_load_si256(p + 1)); q[i] += start[d + 1]; } }
     }
-    void finish(Chunk& c, int th) {                           // the children of the last common node are kept in the chunk itself
-        for (int d = pi; d > D; d--) close(d); u64 start[MAXM + 4]; size_t w = 0; int last = D + 1; for (int d = D + 2; d <= MAXM + 1; d++) if (lv[d].at > 1) last = d; for (int d = D + 2; d <= last; d++) { start[d] = w; w += used(lv[d]); } start[last + 1] = w; c.words = w; c.at = w ? arena.alloc(th, w) : 0; for (int d = D + 2; d <= last + 1; d++) start[d] += c.at; move(D + 2, last, start);
+    void finish(Chunk& c) {                           // the children of the last common node are kept in the chunk itself
+        for (int d = pi; d > D; d--) close(d); u64 start[MAXM + 4]; size_t w = 0; int last = D + 1; for (int d = D + 2; d <= MAXM + 1; d++) if (lv[d].at > 1) last = d; for (int d = D + 2; d <= last; d++) { start[d] = w; w += used(lv[d]); } start[last + 1] = w; c.words = w; c.at = w ? arena.alloc(w) : 0; for (int d = D + 2; d <= last + 1; d++) start[d] += c.at; move(D + 2, last, start);
         Tmp& p = blk[D][0]; const int x = cnt[D + 1]; Tmp* b = blk[D + 1]; memset(c.line, 0, sizeof c.line); c.line[0] = c.line[8] = last > D + 1 ? start[D + 2] : 0; for (int i = 0; i < x; i++) { p.rem = std::min(p.rem, b[i].rem + (b[i].letter ? WO : WC)); set_nib(p.nib, b[i].letter, std::min(b[i].rem + 1, 14)); c.line[1 + i + i / 7] = b[i].nib | b[i].at << 56; } p.nib = smear(p.nib, p.q); c.nib = p.nib; c.rem = p.rem; nodes[D + 1] += x; c.n = n; cnt[D + 1] = 0;
     }
 };
 struct Tree {
-    int D = 1; std::vector<Chunk> ch; std::vector<u128> sh; u64 top_at = 0; size_t top_words = 0; El root[MAXW + 1]; u64 rv[MAXW + 1]; int rem[MAXW + 1], least = NONE; size_t n = 0; Builder top;
+    int D = 1; std::vector<Chunk> ch; std::vector<u128> sh; u64 top_at = 0; size_t top_cap = 0; El root[MAXW + 1]; u64 rv[MAXW + 1]; int rem[MAXW + 1], least = NONE; size_t n = 0; Builder top;
     void crown() {                                            // the levels above the chunks
-        if (top_words) arena.release(top_at, top_words); Builder& b = top; for (int i = 0; i <= MAXM + 2; i++) b.lv[i].at = 1, b.cnt[i] = 0, b.nodes[i] = 0; Tmp r[MAXW + 1]; for (auto& x : r) x = Tmp{ALL15, 0, NONE, 0, 0}; n = 0; size_t i = 0, j = 0; int po = -1; auto end_root = [&] { if (po < 0) return; for (int d = b.pi; d >= 0; d--) b.close(d); r[po] = b.blk[0][0]; b.cnt[0] = 0; };
+        Builder& b = top; for (int i = 0; i <= MAXM + 2; i++) b.lv[i].at = 1, b.cnt[i] = 0, b.nodes[i] = 0; Tmp r[MAXW + 1]; for (auto& x : r) x = Tmp{ALL15, 0, NONE, 0, 0}; n = 0; size_t i = 0, j = 0; int po = -1; auto end_root = [&] { if (po < 0) return; for (int d = b.pi; d >= 0; d--) b.close(d); r[po] = b.blk[0][0]; b.cnt[0] = 0; };
         while (i < ch.size() || j < sh.size()) {
             const bool isch = i < ch.size() && (j == sh.size() || unprefix(ch[i].pre, D) < (sh[j] >> 5 << 5)); const u128 k = isch ? unprefix(ch[i].pre, D) : sh[j]; const int o = open_of(k); if (o != po) { end_root(); po = o; b.cnt[0] = 1; b.blk[0][0] = Tmp{ALL15, 0, NONE, 0, 0}; b.pi = 0; b.prev = (u128)o << 124; }
             if (!isch) { b.add(sh[j++]); n++; continue; } Chunk& c = ch[i++]; n += c.n; b.open(k, D - 1); const int l = letter(k, D - 1), q = next_q(b.blk[D - 1][b.cnt[D - 1] - 1].q, l); Builder::Level& L = b.lv[D + 1]; if ((L.at & 7) != 1) L.at = (L.at | 7) + 2; b.grow(L, L.at + 16); memcpy(L.p + L.at - 1, c.line, 128); const u64 at = c.kids = L.at; const int x = __builtin_popcount(inner(spread(c.nib)) & below(q + 2)); L.at += x > 7 ? 9 : 1; b.blk[D][b.cnt[D]++] = Tmp{c.nib, at, c.rem, (u8)l, (u8)q}; b.prev = k; b.pi = D - 1;
         }
-        end_root(); u64 start[MAXM + 4]; size_t w = 0; for (int d = 1; d <= D + 1; d++) { start[d] = w; w += Builder::used(b.lv[d]); } top_words = w; top_at = w ? arena.alloc(0, w) : 0; for (int d = 1; d <= D + 1; d++) start[d] += top_at; start[D + 2] = 0; b.move(1, D + 1, start); for (Chunk& c : ch) c.kids += start[D + 1];
+        end_root(); u64 start[MAXM + 4]; size_t w = 0; for (int d = 1; d <= D + 1; d++) { start[d] = w; w += Builder::used(b.lv[d]); } if (w > top_cap) { arena.release(top_at, top_cap); top_cap = w + w / 4; top_at = arena.alloc(top_cap); } for (int d = 1; d <= D + 1; d++) start[d] += top_at; start[D + 2] = 0; b.move(1, D + 1, start); for (Chunk& c : ch) c.kids += start[D + 1];
         least = NONE; for (int o = 0; o <= W; o++) { root[o].r = spread(r[o].nib); rv[o] = r[o].nib; root[o].at = r[o].at + start[1]; root[o].q = 0; root[o].fl = 0; rem[o] = r[o].rem; least = std::min(least, rem[o]); }
     }
-    void clear() { for (Chunk& c : ch) arena.release(c.at, c.words); if (top_words) arena.release(top_at, top_words); top_words = 0; ch.clear(); sh.clear(); n = 0; for (int o = 0; o <= W; o++) root[o] = El{_mm_set1_epi8(15), 0, 0, 0}, rem[o] = NONE, rv[o] = ALL15; least = NONE; }
-    void swap(Tree& o) { std::swap(D, o.D); ch.swap(o.ch); sh.swap(o.sh); std::swap(top_at, o.top_at); std::swap(top_words, o.top_words); std::swap(root, o.root); std::swap(rv, o.rv); std::swap(rem, o.rem); std::swap(least, o.least); std::swap(n, o.n); for (int i = 0; i < MAXM + 3; i++) std::swap(top.nodes[i], o.top.nodes[i]); }
+    void clear() { for (Chunk& c : ch) arena.release(c.at, c.words); ch.clear(); sh.clear(); n = 0; for (int o = 0; o <= W; o++) root[o] = El{_mm_set1_epi8(15), 0, 0, 0}, rem[o] = NONE, rv[o] = ALL15; least = NONE; }
+    void swap(Tree& o) { std::swap(D, o.D); ch.swap(o.ch); sh.swap(o.sh); std::swap(top_at, o.top_at); std::swap(top_cap, o.top_cap); std::swap(root, o.root); std::swap(rv, o.rv); std::swap(rem, o.rem); std::swap(least, o.least); std::swap(n, o.n); for (int i = 0; i < MAXM + 3; i++) std::swap(top.nodes[i], o.top.nodes[i]); }
 };
 static Tree T, N, EMPTY;                                      // all windows but those of the last round, those of the last round
 #if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512DQ__) && defined(__AVX512VL__) && !defined(PLAIN)
 // ---- the walk
 struct Stat { u64 pre = 0, rec = 0, open = 0, tries = 0, made = 0, emit = 0; void add(const Stat& o) { pre += o.pre; rec += o.rec; open += o.open; tries += o.tries; made += o.made; emit += o.emit; } };
-struct Pos { u128 path; i8 hb, ub, k, hold, len, after, ro, rc; i16 size; };       // board without the insert: letters; open intervals, colours, colours opened since the insert, open intervals older than the insert, letters, letters after the insert, size left for windows after a left end and after a right end
-static int LEAST, LEASTNEW;
-static std::atomic<u64> ticket;
+struct Pos { u128 path; i8 hb, ub, k, hold, len, after, ro, rc, n; i16 size; };    // board without the insert: letters; open intervals, colours, colours opened since the insert, open intervals older than the insert, letters, letters after the insert, size left for windows after a left end and after a right end, intervals
+static int LEAST, LEASTNEW, CAP = 99;                         // least size still needed after a left cut, the same for windows of the last round; most intervals of a board without the insert
+static std::atomic<u64> ticket; static constexpr int LEVELS = 6; static int low_size[LEVELS];      // the windows up to these sizes are kept in trees of their own as well (see Level)
 // Colours of the insert that are not settled yet are kept as a set of bits: bit i = the i-th colour of the board, most recently opened first (open ones come first); NEWC = a colour that does not occur; BARE stands for the board
 // without the insert. A beginning of stored windows that ends here is kept once, with the set of all colours it is good for.
 // v = its node: 14 numbers of 4 bits, closed colours in the window (4 bits), marks; a = place of its children (48 bits), set of colours (16 bits)
@@ -217,10 +272,10 @@ INL static u32 above(R_<16> a, R_<16> b) { return _mm256_cmpgt_epu16_mask((__m25
 INL static void fold(Z x, R_<8>& r) { const __m256i y = _mm256_or_si256(_mm512_castsi512_si256(x), _mm512_extracti64x4_epi64(x, 1)); r = (R_<8>)_mm_shuffle_epi8(_mm_or_si128(_mm256_castsi256_si128(y), _mm256_extracti128_si256(y, 1)), *(const __m128i*)TB.nat8); }
 INL static void fold(Z x, R_<16>& r) { r = (R_<16>)_mm256_permutexvar_epi16(*(const __m256i*)TB.nat, _mm256_or_si256(_mm512_castsi512_si256(x), _mm512_extracti64x4_epi64(x, 1))); }
 struct alignas(64) Walk {
-    Stat st; std::vector<u128> out; std::vector<u64> stack = std::vector<u64>(1 << 16); int p = 0, split = 0; u64 mine = 0, seen = 0; bool all = false;
+    Stat st; Bag bag[LEVELS + 1], low[LEVELS], *out = bag; int lows = 0; std::vector<u64> stack = std::vector<u64>(1 << 16); int p = 0, split = 0; u64 mine = 0, seen = 0; bool all = false;
     bool turn() { if (seen++ != mine) return false; mine = ticket++; return true; }
     static void go(Pos& t, int r) {                           // the board gets letter r
-        t.path = put(t.path, t.len, r); t.len++; if (!r) { t.hb--; t.size += WC; return; } const int at = t.hb + r - 1; if (at == t.ub) t.ub++; if (at >= t.k) t.k++; t.hb++; t.size += WO;
+        t.path = put(t.path, t.len, r); t.len++; if (!r) { t.hb--; t.size += WC; return; } const int at = t.hb + r - 1; if (at == t.ub) t.ub++; if (at >= t.k) t.k++; t.hb++; t.n++; t.size += WO;
     }
     static List after(const List& l, int times) { const int c = (l.n * times + 4 + 15) & ~7; return List{l.end, l.end + c, 0, l.end + 2 * c}; }      // room for some beginnings for every one of l and for those that start here
     // windows that start here
@@ -261,10 +316,10 @@ struct alignas(64) Walk {
     template <bool OPEN> static bool init(Pos& P, int p, Next& x) {
         const int hb = P.hb, left = SMAX - P.size; x.may = 0; x.isnew = P.ub - hb + 1; x.a = P.k - hb + 1; x.fresh = K - P.ub; x.first = OPEN && !P.hold; x.closable = false; x.tight = false; int ro, rc; const u32 opens = below(x.isnew + (x.fresh > 0)) & ~1u;
         if (OPEN) {
-            if (left < WC * P.hold) return false; if (P.len < M) { if (!x.first && left >= WC) x.may |= 1; if (left >= WO + WC * P.hold && hb + 1 < W) x.may |= opens; } x.closable = x.first; ro = left - WO + WC; rc = x.first && WC ? std::min(left, p) : left;
-            x.lo = ro < LEAST ? std::max(0, std::min(W - 2 - P.k, (left - WO) / WO)) : 99; x.lc = rc < LEAST ? std::max(0, std::min(W - 1 - P.k, (left - WC) / WO)) : 99; x.tight = x.lo < 99 || x.lc < 99;
+            if (left < WC * P.hold) return false; if (P.len < M) { if (!x.first && left >= WC) x.may |= 1; if (left >= WO + WC * P.hold && hb + 1 < W && P.n < CAP) x.may |= opens; } x.closable = x.first; ro = left - WO + WC; rc = x.first && WC ? std::min(left, p) : left;
+            x.lo = ro < LEAST ? std::max(0, std::min({W - 2 - P.k, (left - WO) / WO, CAP - P.n - 1})) : 99; x.lc = rc < LEAST ? std::max(0, std::min({W - 1 - P.k, (left - WC) / WO, CAP - P.n})) : 99; x.tight = x.lo < 99 || x.lc < 99;
         } else {
-            if (P.after < p && P.len < M) { if (hb && left >= WC) x.may |= 1; if (left >= WO && hb < W) x.may |= opens; } ro = left - WO; rc = left - WC; if (WC) ro = std::min(ro, p - P.after - 1), rc = std::min(rc, p - P.after - 1);
+            if (P.after < p && P.len < M) { if (hb && left >= WC) x.may |= 1; if (left >= WO && hb < W && P.n < CAP) x.may |= opens; } ro = left - WO; rc = left - WC; if (WC) ro = std::min(ro, p - P.after - 1), rc = std::min(rc, p - P.after - 1);
         }
         P.ro = ro; P.rc = rc; return x.may || x.closable;
     }
@@ -289,7 +344,7 @@ struct alignas(64) Walk {
     void pre(const Pos& P, const List& l) {
         const int left = SMAX - P.size, ro = left + WC, rc = left + WO; if (left < WC * P.hb) return; st.pre++; u32 D, F, NW, V, DX, DN; auto sets = [&](auto& s) { look(l, ro, rc, !all, s); const auto b = decltype(s.done){} + (u16)BARE; D = some(s.done, b); F = some(s.la, b); NW = some(s.na, b); V = some(s.alive, b); DX = some(s.dx, b); DN = some(s.nd, b); }; if (P.ub - P.hb <= 6) { Sets<8> s; sets(s); } else { Sets<16> s; sets(s); }
         List t = after(l, 1);
-        u32 q = P.len < M ? F & below(P.ub - P.hb + 2) & ~D : 0; if (!all) q &= NW | (LEASTNEW <= ro ? ~1u : 0) | (LEASTNEW <= rc ? 1u : 0);
+        u32 q = P.len < M ? F & below(P.ub - P.hb + 2) & ~D : 0; if (P.n >= CAP) q &= 1; if (!all) q &= NW | (LEASTNEW <= ro ? ~1u : 0) | (LEASTNEW <= rc ? 1u : 0);
         for (; q; q &= q - 1) {
             const int r = __builtin_ctz(q), lim = cap(r ? ro : rc); if (P.len + 1 == split && !turn()) continue; t.n = 0; const Z m = all8((u64)BARE << 48); for (int i = 0; i < l.n; i += 8) { const Eight e(l.v + i, l.a + i, l.n - i); if (const __mmask8 k = fits(e, r, lim) & _mm512_test_epi64_mask(e.a, m)) kids(e, r, k, m, t); }
             Pos Q = P; go(Q, r); roots(t, Q.hb, r ? ro : rc, BARE, 0); st.made += t.n; pre(Q, t);
@@ -299,7 +354,7 @@ struct alignas(64) Walk {
     void place(const Pos& P, const List& l, u32 D, u32 V, u32 F, u32 DX, u32 NW, u32 DN, int ro) {      // the insert begins here
         const int h = P.hb, closed = P.ub - h; if (h >= W) return; p = P.len; const u32 L = (below(closed + 1) & ~1u) | (P.ub < K ? 2u << closed : 0); const bool start = h + 1 < W && std::min(T.rem[h + 1], N.rem[h + 1]) <= ro; if (!L) return;
         if (!(F & L & ~DX) && (p || !start)) return; if (!all && !((NW | DN) & L) && LEASTNEW > ro) return;
-        if (ro < LEAST) { const u32 miss = L & ~V; if (miss && __builtin_popcount(miss & below(closed + 1)) + (miss >> (closed + 1) & 1) * (K - P.ub) > std::min(W - 1, (SMAX - P.size) / WO)) return; }
+        if (ro < LEAST) { const u32 miss = L & ~V; if (miss && __builtin_popcount(miss & below(closed + 1)) + (miss >> (closed + 1) & 1) * (K - P.ub) > std::min({W - 1, (SMAX - P.size) / WO, CAP - P.n})) return; }
         const bool nw = all || (DN & L); Pos Q = P; Q.k = 0; Q.hold = h; Q.after = 0; Next x; if (!init<true>(Q, p, x)) return; const int lim = cap(ro); List t = after(l, closed + 2);
         auto set = [&](u32 q) { return (q & below(closed + 1)) >> 1 << h | (q >> (closed + 1) & 1) * NEWC; }; const u32 C = set(L & ~D), E = set(L & D & ~DX), CE = C | E; const Z one = all8(1);
         for (int i = 0; i < l.n; i += 8) {
@@ -345,18 +400,19 @@ struct alignas(64) Walk {
         for (int i = 0; i < l.n; i += 8) { const Eight e(l.v + i, l.a + i, l.n - i); const Z z = _mm512_and_si512(e.a, m); if (const __mmask8 k = fits(e, 0, lim) & _mm512_test_epi64_mask(z, z)) kids(e, 0, k, z, o); if (const __mmask8 k = _mm512_test_epi64_mask(e.a, b)) { _mm512_storeu_si512(o.v + o.n, _mm512_maskz_compress_epi64(k, e.v)); _mm512_storeu_si512(o.a + o.n, _mm512_maskz_compress_epi64(k, e.a)); o.n += __builtin_popcount(k); } }
         st.made += o.n; Node n2; if (const u32 q = judge<false>(o, Q, y, C, E, nw, n2)) rec<false>(Q, y, n2, o, C, E, nw, q);
     }
-    void emit(const Pos& P) { st.emit++; out.push_back(P.path | (u32)P.len); }
+    __attribute__((noinline)) void emit(const Pos& P) { st.emit++; const u128 k = P.path | (u32)P.len; found(rank_of(k), rank_of(mirror(decode(k))), P.size); }
+    void found(u64 a, u64 b, int size) { auto add = [&](Bag& g) { g.push(a); if (b != a) g.push(b); }; add(*out); for (int j = 0; j < lows; j++) if (size <= low_size[j]) add(low[j]); }
     void run(bool full, int depth) {
-        all = full; split = depth; seen = 0; mine = ticket++; out.clear(); st = Stat(); u64* base = (u64*)(((u64)stack.data() + 63) & ~63ull);
-        for (int o = 0; o < W; o++) { List l{base, base + 16, 0, base + 32}; roots(l, o, 98, BARE, FLEAD); if (!l.n) continue; Pos P{(u128)o << 124, (i8)o, (i8)o, 0, 0, 0, 0, 0, 0, (i16)(CTX * o)}; pre(P, l); }
+        all = full; split = depth; seen = 0; mine = ticket++; st = Stat(); u64* base = (u64*)(((u64)stack.data() + 63) & ~63ull);
+        for (int o = 0; o < W && o <= CAP; o++) { List l{base, base + 16, 0, base + 32}; roots(l, o, 98, BARE, FLEAD); if (!l.n) continue; Pos P{(u128)o << 124, (i8)o, (i8)o, 0, 0, 0, 0, 0, 0, (i8)o, (i16)(CTX * o)}; pre(P, l); }
     }
 #else
 // ---- the walk
 struct Stat { u64 pre = 0, rec = 0, open = 0, tries = 0, made = 0, emit = 0; void add(const Stat& o) { pre += o.pre; rec += o.rec; open += o.open; tries += o.tries; made += o.made; emit += o.emit; } };
 enum { FRESH, COLOUR, AGAIN };                                // colour of the insert: one that does not occur; one of the closed colours; one that was opened again after the insert
-struct Pos { u128 path; i8 hb, ub, k, hold, len, after, ro, rc; i16 size; };       // board without the insert: letters; open intervals, colours, colours opened since the insert, open intervals older than the insert, letters, letters after the insert, size left for windows after a left end and after a right end
+struct Pos { u128 path; i8 hb, ub, k, hold, len, after, ro, rc, n; i16 size; };    // board without the insert: letters; open intervals, colours, colours opened since the insert, open intervals older than the insert, letters, letters after the insert, size left for windows after a left end and after a right end, intervals
 struct Cls { El* e; u8 n, kind, b; u16 done, lead, nw; };     // beginnings of stored windows for this colour; b = its place among the closed colours of the board; letters that complete one, one that starts at the left cut, a new one
-static int LEAST, LEASTNEW;
+static int LEAST, LEASTNEW, CAP = 99;                         // least size still needed after a left cut, the same for windows of the last round; most intervals of a board without the insert
 struct Acc {                                                  // smallest sizes still needed: any window, one that starts at the left cut, a new one
     __m128i a, l, n; Acc() { a = l = n = _mm_set1_epi8(15); }
     void add(const El& e) { static const __m128i no[2] = {_mm_set1_epi8(15), _mm_setzero_si128()}; a = _mm_min_epu8(a, e.r); l = _mm_min_epu8(l, _mm_or_si128(e.r, no[e.fl & 1])); n = _mm_min_epu8(n, _mm_or_si128(e.r, no[e.fl >> 1])); }
@@ -367,10 +423,10 @@ template <bool OPEN> struct Next {
     bool init(Pos& P, int p) {
         const int hb = P.hb, left = SMAX - P.size; isnew = P.ub - hb + 1; a = P.k - hb + 1; fresh = K - P.ub; first = OPEN && !P.hold; int ro, rc; const u32 opens = below(isnew + (fresh > 0)) & ~1u;
         if (OPEN) {
-            if (left < WC * P.hold) return false; if (P.len < M) { if (!first && left >= WC) may |= 1; if (left >= WO + WC * P.hold && hb + 1 < W) may |= opens; } closable = first; ro = left - WO + WC; rc = first && WC ? std::min(left, p) : left;
-            so = ro < LEAST; sc = rc < LEAST; lo = std::max(0, std::min(W - 2 - P.k, (left - WO) / WO)); lc = std::max(0, std::min(W - 1 - P.k, (left - WC) / WO)); if (so || sc) std::fill(miss, miss + W, 0);
+            if (left < WC * P.hold) return false; if (P.len < M) { if (!first && left >= WC) may |= 1; if (left >= WO + WC * P.hold && hb + 1 < W && P.n < CAP) may |= opens; } closable = first; ro = left - WO + WC; rc = first && WC ? std::min(left, p) : left;
+            so = ro < LEAST; sc = rc < LEAST; lo = std::max(0, std::min({W - 2 - P.k, (left - WO) / WO, CAP - P.n - 1})); lc = std::max(0, std::min({W - 1 - P.k, (left - WC) / WO, CAP - P.n})); if (so || sc) std::fill(miss, miss + W, 0);
         } else {
-            if (P.after < p && P.len < M) { if (hb && left >= WC) may |= 1; if (left >= WO && hb < W) may |= opens; } ro = left - WO; rc = left - WC; if (WC) ro = std::min(ro, p - P.after - 1), rc = std::min(rc, p - P.after - 1);
+            if (P.after < p && P.len < M) { if (hb && left >= WC) may |= 1; if (left >= WO && hb < W && P.n < CAP) may |= opens; } ro = left - WO; rc = left - WC; if (WC) ro = std::min(ro, p - P.after - 1), rc = std::min(rc, p - P.after - 1);
         }
         P.ro = ro; P.rc = rc; room = rooms(ro, rc); return may || closable;
     }
@@ -391,19 +447,19 @@ template <bool OPEN> struct Next {
     u32 now() const { u32 q = may; if (OPEN) { if (so) q &= ~(miss[lo] & ~1u); if (sc) q &= ~(miss[lc] & 1u); } return q; }
     u32 letters(bool lead_, bool nw_, const Pos& P) const { u32 q = now(); if (!lead_) q &= led; if (!nw_) q &= nw | (OPEN && LEASTNEW <= P.ro ? ~1u : 0) | (OPEN && LEASTNEW <= P.rc ? 1u : 0); return q; }
 };
-static std::atomic<u64> ticket;
+static std::atomic<u64> ticket; static constexpr int LEVELS = 6; static int low_size[LEVELS];      // the windows up to these sizes are kept in trees of their own as well (see Level)
 struct alignas(64) Walk {
-    Stat st; std::vector<u128> out; std::vector<El> stack = std::vector<El>(1 << 15); int p = 0, split = 0; u64 mine = 0, seen = 0; bool all = false;
+    Stat st; Bag bag[LEVELS + 1], low[LEVELS], *out = bag; int lows = 0; std::vector<El> stack = std::vector<El>(1 << 15); int p = 0, split = 0; u64 mine = 0, seen = 0; bool all = false;
     bool turn() { if (seen++ != mine) return false; mine = ticket++; return true; }
     static void go(Pos& t, int r) {                           // the board gets letter r
-        t.path = put(t.path, t.len, r); t.len++; if (!r) { t.hb--; t.size += WC; return; } const int at = t.hb + r - 1; if (at == t.ub) t.ub++; if (at >= t.k) t.k++; t.hb++; t.size += WO;
+        t.path = put(t.path, t.len, r); t.len++; if (!r) { t.hb--; t.size += WC; return; } const int at = t.hb + r - 1; if (at == t.ub) t.ub++; if (at >= t.k) t.k++; t.hb++; t.n++; t.size += WO;
     }
     // windows that start here
     static El* roots(El* t, Acc& x, int h, int room, u32 fl) { if (h < W) { if (T.rem[h] <= room) { *t = T.root[h]; t->fl = fl; x.add(*t++); } if (N.rem[h] <= room) { *t = N.root[h]; t->fl = fl | NEW; x.add(*t++); } } return t; }
     // boards that begin like P and have the insert later or here; b = beginnings of stored windows that end here
     void pre(const Pos& P, const El* b, int nb, const Acc& x, El* t) {
         const int left = SMAX - P.size, ro = left + WC, rc = left + WO; if (left < WC * P.hb) return; st.pre++; const __m128i room = rooms(ro, rc); const u32 D = zero(x.a), F = within(x.l, room), NW = within(x.n, room);
-        u32 q = P.len < M ? F & below(P.ub - P.hb + 2) & ~D : 0; if (!all) q &= NW | (LEASTNEW <= ro ? ~1u : 0) | (LEASTNEW <= rc ? 1u : 0);
+        u32 q = P.len < M ? F & below(P.ub - P.hb + 2) & ~D : 0; if (P.n >= CAP) q &= 1; if (!all) q &= NW | (LEASTNEW <= ro ? ~1u : 0) | (LEASTNEW <= rc ? 1u : 0);
         for (; q; q &= q - 1) {
             const int r = __builtin_ctz(q), lim = cap(r ? ro : rc); if (P.len + 1 == split && !turn()) continue; Acc y; El* o = t; for (int i = 0; i < nb; i++) if (b[i].need(r) <= lim) { *o = child(b[i], r); y.add(*o++); }
             Pos Q = P; go(Q, r); o = roots(o, y, Q.hb, r ? ro : rc, 0); st.made += o - t; pre(Q, t, o - t, y, o);
@@ -413,7 +469,7 @@ struct alignas(64) Walk {
     void place(const Pos& P, const El* b, int nb, u32 D, u32 V, u32 F, u32 DF, u32 NW, u32 DN, int ro, El* t) {      // the insert begins here
         const int h = P.hb, closed = P.ub - h; if (h >= W) return; p = P.len; const u32 L = (below(closed + 1) & ~1u) | (P.ub < K ? 2u << closed : 0); const bool start = h + 1 < W && std::min(T.rem[h + 1], N.rem[h + 1]) <= ro; if (!L) return;
         if (!(F & L) && (p || !start)) return; if (!all && !(NW & L) && LEASTNEW > ro) return;
-        if (ro < LEAST) { const u32 miss = L & ~V; if (miss && __builtin_popcount(miss & below(closed + 1)) + (miss >> (closed + 1) & 1) * (K - P.ub) > std::min(W - 1, (SMAX - P.size) / WO)) return; }
+        if (ro < LEAST) { const u32 miss = L & ~V; if (miss && __builtin_popcount(miss & below(closed + 1)) + (miss >> (closed + 1) & 1) * (K - P.ub) > std::min({W - 1, (SMAX - P.size) / WO, CAP - P.n})) return; }
         const bool lead = DF & L, nw = all || (DN & L); Pos Q = P; Q.k = 0; Q.hold = h; Q.after = 0; Next<true> nx; if (!nx.init(Q, p)) return; Cls c[MAXK + 2]; int n = 0; El* o = t; const int lim = cap(ro);
         for (u32 q = L & ~D; q; q &= q - 1) {
             const int r = __builtin_ctz(q); Cls& z = c[n++]; z.e = o; z.kind = r > closed ? FRESH : COLOUR; z.b = r; Acc y; for (int i = 0; i < nb; i++) if (b[i].need(r) <= lim) { *o = child(b[i], r); y.add(*o++); }
@@ -452,27 +508,28 @@ struct alignas(64) Walk {
         for (int j = 0; j < ng; j++) { const Cls& c = A[g[j]]; Cls& z = B[j]; z = c; z.e = o; Acc x; for (int k = 0; k < c.n; k++) if (c.e[k].need(0) <= lim) { *o = child(c.e[k], 0); x.add(*o++); } z.n = o - z.e; if (!nx.add(z, x, lead, nw)) { st.made += o - top; return; } }
         st.made += o - top; u32 q = nx.letters(lead, nw, Q); if (!q) return; __m128i m = _mm_set1_epi8(15); for (int i = 0; i < nb; i++) m = _mm_min_epu8(m, b[i].r); q &= ~zero(m); if (q) rec<false>(Q, B, ng, b, nb, o, lead, nw, q, false);
     }
-    void emit(const Pos& P) { st.emit++; out.push_back(P.path | (u32)P.len); }
+    __attribute__((noinline)) void emit(const Pos& P) { st.emit++; const u128 k = P.path | (u32)P.len; found(rank_of(k), rank_of(mirror(decode(k))), P.size); }
+    void found(u64 a, u64 b, int size) { auto add = [&](Bag& g) { g.push(a); if (b != a) g.push(b); }; add(*out); for (int j = 0; j < lows; j++) if (size <= low_size[j]) add(low[j]); }
     void run(bool full, int depth) {
-        all = full; split = depth; seen = 0; mine = ticket++; out.clear(); st = Stat();
-        for (int o = 0; o < W; o++) { El* b = stack.data(); Acc x; El* t = roots(b, x, o, 98, LEAD); if (t == b) continue; Pos P{(u128)o << 124, (i8)o, (i8)o, 0, 0, 0, 0, 0, 0, (i16)(CTX * o)}; pre(P, b, t - b, x, t); }
+        all = full; split = depth; seen = 0; mine = ticket++; st = Stat();
+        for (int o = 0; o < W && o <= CAP; o++) { El* b = stack.data(); Acc x; El* t = roots(b, x, o, 98, LEAD); if (t == b) continue; Pos P{(u128)o << 124, (i8)o, (i8)o, 0, 0, 0, 0, 0, 0, (i8)o, (i16)(CTX * o)}; pre(P, b, t - b, x, t); }
     }
 #endif
     // boards on which every interval overlaps the insert and all colours occur
-    void immediate(int from, int to) {
+    template <class F> static void immediate(int from, int to, F f) {
         for (int o = 0; o < W; o++) { Word w; u8 c[40]; for (int i = 0; i < o; i++) c[i] = i; w.o = o;
             auto go2 = [&](auto&& self, int cl, int n, u32 us) -> void {
-                if (cl == o && us == below(K)) { const int s = size_of(w); if (s >= from && s <= to) out.push_back(encode(w)); }
-                if (cl < o) { w.a[w.m++] = -1; self(self, cl + 1, n, us); w.m--; }
+                if (cl == o && us == below(K) && n <= CAP) { const int s = size_of(w); if (s >= from && s <= to) f(w); }
+                if (w.m >= MAXM + 2) return; if (cl < o) { w.a[w.m++] = -1; self(self, cl + 1, n, us); w.m--; }
                 if (n - cl + 1 < W && n - o < W - 1) for (int z = 0; z < K; z++) { if (z && z > __builtin_popcount(us)) break; bool ok = true; for (int i = cl; i < n; i++) ok &= c[i] != z; if (!ok) continue; c[n] = z; w.a[w.m++] = z; self(self, cl, n + 1, us | 1u << z); w.m--; }
             }; go2(go2, 0, o, below(o)); }
     }
 };
 // ---- updates of the tree
 template <class F> static void tasks(size_t n, F f, bool small = false, size_t step = 1) { std::atomic<size_t> at{0}; parallel([&](int th) { for (size_t i; (i = at.fetch_add(step)) < n;) for (size_t j = i; j < std::min(n, i + step); j++) f(j, th); }, small || n < 2); }
-// goes through the windows of a chunk in order, with all beginnings of windows of the tree F that end at the same place; windows that contain one of F are left out
+// goes through windows in order, with all beginnings of windows of the tree F that end at the same place; windows that contain one of F are left out
 struct Pass {
-    const Tree* F = &EMPTY; Builder B; std::vector<El> stack = std::vector<El>(1 << 12); std::vector<u128> own; bool lost = false; int mode = 0; const u128 *x = nullptr, *xe = nullptr; u128* list = nullptr; size_t kept = 0;       // mode 0: only look, 1: build, 2: list
+    const Tree* F = &EMPTY; Builder B; Cursor cur; std::vector<El> stack = std::vector<El>(1 << 12); std::vector<u128> own; bool lost = false; int mode = 0; const u128 *x = nullptr, *xe = nullptr; u128* list = nullptr; size_t kept = 0;       // mode 0: only look, 1: build, 2: list
     void out(u128 k) { if (mode == 1) { while (x < xe && *x < k) B.add(*x++); B.add(k); } else if (mode == 2) *list++ = k, kept++; }
     // beginnings of windows of F that end after the first d letters of k; -1: one is complete. self: the word itself does not count
     int enter(u128 k, int d, bool self, int& h, int& left) {
@@ -493,62 +550,83 @@ struct Pass {
     }
     void chunk(const Chunk& c, int D, bool self, int how) { mode = how; lost = false; kept = 0; int h, left; const u128 k = unprefix(c.pre, D); const int n = enter(k, D, self, h, left); if (n < 0) { lost = true; return; } rec(c.nib, c.kids, Builder::q_at(k, D), k, D, h, left, stack.data(), n, stack.data() + n); }
     bool contains(const Tree& X, u128 k, bool self) { F = &X; int h, left; return enter(k, len_of(k), self, h, left) < 0; }
+    // the same for the windows of a sorted list, one after another; same = letters in common with the one before (-1 at the start); the word itself does not count
+    int from[MAXM + 3], num[MAXM + 3], hh[MAXM + 3], ll[MAXM + 3], bad = NONE;
+    bool holds(u128 k, int same) {
+        const int m = len_of(k); if (same < 0) { same = 0; bad = NONE; from[0] = num[0] = 0; hh[0] = open_of(k); ll[0] = SMAX - CTX * hh[0]; } if (bad <= same) return true; bad = NONE;
+        for (int i = same; i < m; i++) {
+            const int j = letter(k, i), n = num[i], h = hh[i] + (j ? 1 : -1), left = ll[i] - (j ? WO : WC), lim = cap(left); const El* e = stack.data() + from[i]; El* o = stack.data() + from[i] + n; int c = 0;
+            for (int z = 0; z < n; z++) { const int y = e[z].need(j); if (!y) { bad = i + 1; return true; } if (y <= lim) o[c++] = child(e[z], j); } if (h < W && F->rem[h] <= left) o[c++] = F->root[h]; from[i + 1] = from[i] + n; num[i + 1] = c; hh[i + 1] = h; ll[i + 1] = left;
+        }
+        return false;
+    }
 };
 static std::vector<Pass*> pass;
-// sorts what the threads hold in parts[t] into out
-template <class K_> static void sort_parts(std::vector<std::vector<K_>>& parts, Big<K_>& out, bool unique_) {
-    size_t n = 0; for (auto& p : parts) n += p.size(); const bool small = n < 30000; const int B = small ? 1 : (int)std::min<size_t>(std::max<size_t>(THREADS * 16, n >> 16), 20000); std::vector<K_> cut, smp;
-    if (B > 1) { const size_t every = std::max<size_t>(1, n / ((size_t)B * 32)); size_t left = every / 2; for (auto& p : parts) { size_t i = left; for (; i < p.size(); i += every) smp.push_back(p[i]); left = i - p.size(); } std::sort(smp.begin(), smp.end()); for (int b = 1; b < B; b++) cut.push_back(smp[smp.size() * b / B]); }
-    auto where = [&](const K_& k) { return B == 1 ? 0 : (int)(std::upper_bound(cut.begin(), cut.end(), k) - cut.begin()); };
-    const size_t np = parts.size(); std::vector<std::vector<size_t>> c(np, std::vector<size_t>(B, 0)); std::vector<std::vector<u16>> id(np);
-    tasks(np, [&](size_t t, int) { id[t].resize(parts[t].size()); size_t i = 0; for (const K_& k : parts[t]) { const int b = where(k); id[t][i++] = b; c[t][b]++; } }, small);
-    std::vector<size_t> at(B + 1, 0); { size_t s = 0; for (int b = 0; b < B; b++) { at[b] = s; for (size_t t = 0; t < np; t++) { const size_t x = c[t][b]; c[t][b] = s; s += x; } } at[B] = s; } Big<K_> tmp; tmp.alloc(n);
-    tasks(np, [&](size_t t, int) { size_t i = 0; auto& cc = c[t]; for (const K_& k : parts[t]) tmp[cc[id[t][i++]]++] = k; std::vector<K_>().swap(parts[t]); std::vector<u16>().swap(id[t]); }, small);
-    std::vector<size_t> len(B, 0); tasks(B, [&](size_t b, int) { K_* p = tmp.p + at[b]; const size_t m = at[b + 1] - at[b]; std::sort(p, p + m); len[b] = unique_ ? std::unique(p, p + m) - p : m; }, small);
-    std::vector<size_t> to(B + 1, 0); for (int b = 0; b < B; b++) to[b + 1] = to[b] + len[b]; out.alloc(to[B]); tasks(B, [&](size_t b, int) { memcpy(out.p + to[b], tmp.p + at[b], len[b] * sizeof(K_)); }, small);
+// ---- windows just found
+struct Group { u64 pre; size_t lo, hi; };                     // windows with the same first D letters
+struct Found { Big<u64> a; std::vector<size_t> lo, hi, end; std::vector<u64> cut; size_t n = 0; void clear() { a.free(); lo.clear(); hi.clear(); end.clear(); cut.clear(); n = 0; } };      // sorted, in pieces: piece b = numbers lo[b]..hi[b]-1, all >= cut[b]
+// takes the lists of the walks and sorts them; no piece ends inside a group
+static void gather(const std::vector<Bag*>& bags, int D, Found& k) {
+    k.clear(); size_t n = 0; struct Ref { Bag* g; size_t i; }; std::vector<Ref> bl; for (Bag* g : bags) { n += g->size(); for (size_t i = 0; i < g->b.size(); i++) if (g->len(i)) bl.push_back({g, i}); }
+    const bool small = n < 30000; const size_t B0 = small ? 1 : std::min<size_t>(std::max<size_t>(THREADS * 8, n >> 15), 8000); std::vector<u64>& cut = k.cut; cut.push_back(0);
+    if (B0 > 1) {
+        const size_t every = std::max<size_t>(1, n / (B0 * 32)); std::vector<u64> smp; size_t left = every / 2; for (auto& r : bl) { const size_t m = r.g->len(r.i); size_t i = left; for (; i < m; i += every) smp.push_back(r.g->part(r.i)[i]); left = i - m; }
+        std::sort(smp.begin(), smp.end()); for (size_t b = 1; b < B0; b++) { const u64 c = first_with(smp[smp.size() * b / B0], D); if (c > cut.back()) cut.push_back(c); }
+    }
+    const size_t B = cut.size(), P = small ? 1 : std::min<size_t>(bl.size(), THREADS * 4); const u64* cp = cut.data(); size_t top = 1; while (top * 2 <= B) top *= 2;
+    auto where = [=](u64 v) { size_t p = 0; if (cp[B - top] <= v) p = B - top; for (size_t s = top / 2; s; s /= 2) p += cp[p + s] <= v ? s : 0; return p; };
+    std::vector<std::vector<size_t>> c(P, std::vector<size_t>(B, 0)); tasks(P, [&](size_t t, int) { for (size_t j = bl.size() * t / P; j < bl.size() * (t + 1) / P; j++) { const u64* p = bl[j].g->part(bl[j].i); for (size_t i = 0, m = bl[j].g->len(bl[j].i); i < m; i++) c[t][where(p[i])]++; } }, small);
+    k.lo.assign(B, 0); k.hi.assign(B, 0); k.end.assign(B, 0); { size_t s = 0; for (size_t b = 0; b < B; b++) { k.lo[b] = s; for (size_t t = 0; t < P; t++) { const size_t x = c[t][b]; c[t][b] = s; s += x; } k.end[b] = s; } } k.a.alloc(n, false);
+    tasks(P, [&](size_t t, int) { auto& cc = c[t]; for (size_t j = bl.size() * t / P; j < bl.size() * (t + 1) / P; j++) { const u64* p = bl[j].g->part(bl[j].i); for (size_t i = 0, m = bl[j].g->len(bl[j].i); i < m; i++) k.a[cc[where(p[i])]++] = p[i]; bl[j].g->drop(bl[j].i); } }, small); for (Bag* g : bags) g->clear();
+    std::atomic<size_t> all{0}; tasks(B, [&](size_t b, int) { u64 *p = k.a.p + k.lo[b], *e = k.a.p + k.end[b]; std::sort(p, e); e = std::unique(p, e); k.hi[b] = e - k.a.p; all += e - p; }, small); k.n = all;
 }
-struct Group { u64 pre; size_t lo, hi; };
-static inline bool begins(u128 a, u128 b) { return len_of(a) <= len_of(b) && common(a, b) >= len_of(a); }        // b begins with a
-// drops windows that begin with another one (sorted list), and cuts the list into groups with the same first D letters
-static void groups(Big<u128>& k, int D, std::vector<Group>& g, std::vector<u128>& sh) {
-    const size_t n = k.n; const int P = n < 30000 ? 1 : THREADS * 4; std::vector<std::vector<Group>> gs(P); std::vector<std::vector<u128>> ss(P); auto start = [&](int i) { size_t a = n * i / P; while (a > 0 && a < n && prefix(k[a], D) == prefix(k[a - 1], D)) a++; return a; };
-    tasks(P, [&](size_t i, int) {
-        size_t a = start(i), z = start(i + 1); if (a >= z) return; u128 last = 0; bool any = false;
-        // a short window at the front of this part may be the beginning of the first ones here
-        for (int l = 0; l < std::min(D, len_of(k[a])) && !any; l++) { const u128 c = (l ? k[a] >> (124 - 4 * l) << (124 - 4 * l) : (u128)open_of(k[a]) << 124) | (u32)l; const u128* f = std::lower_bound(k.p, k.p + a, c); if (f < k.p + a && *f == c) last = c, any = true; }
-        size_t o = a; for (size_t j = a; j < z;) {
-            const u64 p = prefix(k[j], D); const size_t lo = o; for (; j < z && prefix(k[j], D) == p; j++) { if (any && begins(last, k[j])) continue; last = k[j]; any = true; if (len_of(k[j]) <= D) ss[i].push_back(k[j]); else k[o++] = k[j]; } if (o > lo) gs[i].push_back({p, lo, o});
-        }
-    }, P == 1);
+static bool is_in(const Found& k, u64 v) { const size_t b = std::upper_bound(k.cut.begin(), k.cut.end(), v) - k.cut.begin() - 1; const u64 *p = k.a.p + k.lo[b], *e = k.a.p + k.hi[b]; p = std::lower_bound(p, e, v); return p < e && *p == v; }
+// drops windows that begin with another one and cuts the list into groups; sh = windows with at most D letters
+static void groups(Found& k, int D, std::vector<Group>& g, std::vector<u128>& sh) {
+    const size_t B = k.lo.size(); std::vector<std::vector<Group>> gs(B); std::vector<std::vector<u128>> ss(B); std::vector<u64> stop(B, 0); const bool small = k.n < 30000;
+    tasks(B, [&](size_t b, int) { if (k.lo[b] == k.hi[b]) return; Cursor c; c.go(k.a[k.lo[b]]); for (int l = 0; l < std::min(D, c.m); l++) if (is_in(k, c.lo[l])) { stop[b] = c.hi[l]; break; } }, small);      // a short window of an earlier piece
+    tasks(B, [&](size_t b, int) {
+        u64 end = stop[b], last = 0; size_t o = k.lo[b]; Cursor c; for (size_t j = k.lo[b]; j < k.hi[b]; j++) {
+            const u64 v = k.a[j]; if (v < end) continue; c.go(v); end = c.hi[c.m]; if (c.m <= D) { ss[b].push_back(c.path); continue; } if (gs[b].empty() || v >= last) { gs[b].push_back({prefix(c.path, D), o, o}); last = c.hi[D]; } k.a[o++] = v; gs[b].back().hi = o; } k.hi[b] = o;
+    }, small);
     for (auto& x : gs) g.insert(g.end(), x.begin(), x.end()); for (auto& x : ss) sh.insert(sh.end(), x.begin(), x.end());
 }
-static void build(Tree& X, const u128* k, const std::vector<Group>& g, size_t n) {
-    X.ch.assign(g.size(), Chunk()); tasks(g.size(), [&](size_t i, int th) { if (g[i].lo == g[i].hi) return; Builder& B = pass[th]->B; B.start(g[i].pre, X.D); for (size_t j = g[i].lo; j < g[i].hi; j++) B.add(k[j]); X.ch[i].pre = g[i].pre; B.finish(X.ch[i], th); }, n < 5000, 4);
-    size_t o = 0; for (size_t i = 0; i < g.size(); i++) if (X.ch[i].n) X.ch[o++] = X.ch[i]; X.ch.resize(o); X.crown();
-}
-// a chunk moves out of a segment that is mostly empty
-static void relocate(Chunk& c, int th) {
-    const u64 to = arena.alloc(th, c.words), by = to - c.at; const u64* a = MEM + c.at; u64* b = MEM + to; for (size_t i = 0; i < c.words; i += 8) { memcpy(b + i, a + i, 64); b[i] += by; } arena.release(c.at, c.words); c.at = to; c.line[0] += by; c.line[8] += by;
+static void squeeze(Tree& X) { size_t o = 0; for (size_t i = 0; i < X.ch.size(); i++) if (X.ch[i].n) { if (o != i) X.ch[o] = X.ch[i]; o++; } X.ch.resize(o); X.crown(); }
+// the tree of the windows of k with a size below most
+static void build(Tree& X, const Found& k, const std::vector<Group>& g, int most = NONE) {
+    X.ch.assign(g.size(), Chunk()); tasks(g.size(), [&](size_t i, int th) { if (g[i].lo == g[i].hi) return; Pass& p = *pass[th]; Builder& B = p.B; Cursor& c = p.cur; c.m = -1; B.start(g[i].pre, X.D); for (size_t j = g[i].lo; j < g[i].hi; j++) { c.go(k.a[j]); if (c.sz[c.m] < most) B.add(c.path); } if (!B.n) return; X.ch[i].pre = g[i].pre; B.finish(X.ch[i]); }, k.n < 5000, 4); squeeze(X);
 }
 struct Change { size_t fresh = 0, kept = 0, gone = 0, rebuilt = 0; double t[5] = {}; };
 static FILE* order_file = nullptr; static u64 order_n = 0;
-// k = windows just found (sorted, none contains one of T or N). They become the new N, without those that contain a smaller one of them; the old N goes into T; what contains a window of k leaves T
-static Change update(Big<u128>& k) {
-    Change c; c.fresh = k.n; double t0 = now(); auto lap = [&](int i) { double t = now(); c.t[i] += t - t0; t0 = t; }; static Tree F; F.clear(); F.D = T.D; const int D = T.D; std::vector<Group> g; std::vector<u128> sh; const bool small = k.n < 5000;
-    if (k.n) { groups(k, D, g, F.sh); build(F, k.p, g, k.n); } lap(0);
-    tasks(g.size(), [&](size_t i, int th) { Pass& p = *pass[th]; p.F = &F; p.list = k.p + g[i].lo; p.chunk(F.ch[i], D, true, 2); g[i].hi = g[i].lo + p.kept; }, small, 4); for (u128 s : F.sh) if (!pass[0]->contains(F, s, true)) sh.push_back(s); for (auto& x : g) c.kept += x.hi - x.lo; c.kept += sh.size(); lap(1);
-    if (order_file) { std::vector<u64> v; auto w = [&](u128 x) { v.push_back(old_rank(decode(x))); if (v.size() == 1 << 16) { fwrite(v.data(), 8, v.size(), order_file); order_n += v.size(); v.clear(); } }; for (u128 s : sh) w(s); for (auto& x : g) for (size_t j = x.lo; j < x.hi; j++) w(k[j]); fwrite(v.data(), 8, v.size(), order_file); order_n += v.size(); }
+static void write_order(const Found& k, const std::vector<Group>& g, const std::vector<u128>& sh, int skip) {
+    std::vector<u64> v; for (u128 s : sh) if (size_of(decode(s)) > skip) v.push_back(old_rank(decode(s))); if (fwrite(v.data(), 8, v.size(), order_file) != v.size()) die("cannot write the order file"); order_n += v.size();
+    for (size_t a = 0; a < g.size();) {
+        size_t b = a, n = 0; std::vector<size_t> at; while (b < g.size() && n < 1 << 23) { at.push_back(n); n += g[b].hi - g[b].lo; b++; } Big<u64> o; o.alloc(n);
+        tasks(b - a, [&](size_t i, int th) { Cursor& c = pass[th]->cur; c.m = -1; size_t z = at[i]; for (size_t j = g[a + i].lo; j < g[a + i].hi; j++) c.go(k.a[j]), o[z++] = c.sz[c.m] > skip ? old_rank(decode(c.path)) : ~0ull; }, n < 5000, 4);
+        n = std::remove(o.p, o.p + n, ~0ull) - o.p; if (fwrite(o.p, 8, n, order_file) != n) die("cannot write the order file"); order_n += n; a = b;
+    }
+}
+// also: a list that gets the new windows. skip: the order file has the windows up to this size already
+// k = windows just found (none contains one of T or N). They become the new N, without those that contain a smaller one of them; the old N goes into T; what contains a window of k leaves T
+static Change update(Found& k, Bag* also = nullptr, int skip = -1) {
+    Change c; c.fresh = k.n; double t0 = now(); auto lap = [&](int i) { double t = now(); c.t[i] += t - t0; t0 = t; }; static Tree F; F.clear(); F.D = T.D; const int D = T.D; std::vector<Group> g; std::vector<u128> sh, all; const bool small = k.n < 5000;
+    const int most = SA ? SMAX : NONE; if (k.n) { groups(k, D, g, all); for (u128 s : all) if (size_of(decode(s)) < most) F.sh.push_back(s); build(F, k, g, most); } lap(0);      // if end points count, no window contains one of the largest size
+    if (F.n) tasks(g.size(), [&](size_t i, int th) { Pass& p = *pass[th]; p.F = &F; Cursor& u = p.cur; u.m = -1; size_t o = g[i].lo; int same = -1; for (size_t j = g[i].lo; j < g[i].hi; j++) { const u64 v = k.a[j]; const int s = u.go(v); if (!p.holds(u.path, j == g[i].lo ? same : s)) k.a[o++] = v; } g[i].hi = o; }, small, 4);
+    for (u128 s : all) if (!F.n || !pass[0]->contains(F, s, true)) sh.push_back(s); for (auto& x : g) c.kept += x.hi - x.lo; c.kept += sh.size(); lap(1); if (order_file) write_order(k, g, sh, skip); if (also) { for (u128 s : sh) also->push(rank_of(s)); for (auto& x : g) for (size_t j = x.lo; j < x.hi; j++) also->push(k.a[j]); }
     // T with the windows of N, without those that contain one of F
     struct Job { int a, b; }; std::vector<Job> job; { size_t i = 0, j = 0; while (i < T.ch.size() || j < N.ch.size()) { const bool a = i < T.ch.size() && (j == N.ch.size() || T.ch[i].pre <= N.ch[j].pre), b = j < N.ch.size() && (i == T.ch.size() || N.ch[j].pre <= T.ch[i].pre); job.push_back({a ? (int)i : -1, b ? (int)j : -1}); i += a; j += b; } }
     std::vector<Chunk> nc(job.size()); std::atomic<size_t> gone{0}, rebuilt{0};
-    tasks(job.size(), [&](size_t i, int th) {
-        Pass& p = *pass[th]; p.F = &F; Chunk* a = job[i].a < 0 ? nullptr : &T.ch[job[i].a]; const Chunk* b = job[i].b < 0 ? nullptr : &N.ch[job[i].b]; const size_t was = (a ? a->n : 0) + (b ? b->n : 0);
-        if (!b) { p.chunk(*a, D, false, 0); if (!p.lost) { nc[i] = *a; if (a->words && arena.sparse(a->at)) relocate(nc[i], th); return; } }
-        rebuilt++; size_t m = 0; if (b) { if (p.own.size() < b->n) p.own.resize(b->n + b->n / 2); p.list = p.own.data(); p.chunk(*b, D, false, 2); m = p.kept; } p.x = p.own.data(); p.xe = p.x + m; p.B.start(a ? a->pre : b->pre, D); if (a) p.chunk(*a, D, false, 1); while (p.x < p.xe) p.B.add(*p.x++);
-        nc[i].pre = a ? a->pre : b->pre; if (p.B.n) p.B.finish(nc[i], th); gone += was - p.B.n; if (a) arena.release(a->at, a->words);
-    }, k.n + T.n + N.n < 5000, 4);
-    { std::vector<u128> o; std::merge(T.sh.begin(), T.sh.end(), N.sh.begin(), N.sh.end(), std::back_inserter(o)); T.sh.clear(); for (u128 s : o) if (pass[0]->contains(F, s, false)) gone++; else T.sh.push_back(s); }
-    size_t o = 0; for (auto& x : nc) if (x.n) nc[o++] = x; nc.resize(o); T.ch.swap(nc); c.gone = gone; c.rebuilt = rebuilt; lap(2); T.crown(); lap(3); N.clear(); N.D = D; if (c.kept == k.n) N.swap(F); else { N.sh = sh; build(N, k.p, g, k.n); } lap(4); return c;
+    if (F.n || N.n) {
+        tasks(job.size(), [&](size_t i, int th) {
+            Pass& p = *pass[th]; p.F = &F; Chunk* a = job[i].a < 0 ? nullptr : &T.ch[job[i].a]; Chunk* b = job[i].b < 0 ? nullptr : &N.ch[job[i].b]; const size_t was = (a ? a->n : 0) + (b ? b->n : 0);
+            if (!b) { p.chunk(*a, D, false, 0); if (!p.lost) { nc[i] = *a; return; } }
+            rebuilt++; size_t m = 0; if (b) { if (p.own.size() < b->n) p.own.resize(b->n + b->n / 2); p.list = p.own.data(); p.chunk(*b, D, false, 2); m = p.kept; arena.release(b->at, b->words); b->words = 0; } p.x = p.own.data(); p.xe = p.x + m; p.B.start(a ? a->pre : b->pre, D); if (a) p.chunk(*a, D, false, 1); while (p.x < p.xe) p.B.add(*p.x++);
+            if (a) arena.release(a->at, a->words); nc[i].pre = a ? a->pre : b->pre; if (p.B.n) p.B.finish(nc[i]); gone += was - p.B.n;       // everything is in B now, so the old piece can go first
+        }, k.n + T.n + N.n < 5000, 4);
+        { std::vector<u128> o; std::merge(T.sh.begin(), T.sh.end(), N.sh.begin(), N.sh.end(), std::back_inserter(o)); T.sh.clear(); for (u128 s : o) if (pass[0]->contains(F, s, false)) gone++; else T.sh.push_back(s); }
+        T.ch.swap(nc); std::vector<Chunk>().swap(nc); c.gone = gone; c.rebuilt = rebuilt; lap(2); squeeze(T); lap(3);
+    }
+    N.clear(); N.D = D; F.clear(); if (c.kept) { N.sh = sh; build(N, k, g); } k.clear(); lap(4); return c;
 }
 // all windows of T, in order: f(place in the list, window)
 template <class F> static void each(F f) {
@@ -556,53 +634,90 @@ template <class F> static void each(F f) {
     tasks(T.ch.size(), [&](size_t i, int th) { Pass& p = *pass[th]; p.F = &EMPTY; std::vector<u128> v(T.ch[i].n); p.list = v.data(); p.chunk(T.ch[i], T.D, false, 2); for (size_t j = 0; j < v.size(); j++) f(at[i] + j, v[j]); }, T.n < 5000);
 }
 // one letter more in the chunks
-static void deeper() {
-    const int D = T.D; std::vector<std::vector<Chunk>> nc(T.ch.size()); std::vector<std::vector<u128>> ns(T.ch.size());
-    tasks(T.ch.size(), [&](size_t i, int th) { Pass& p = *pass[th]; p.F = &EMPTY; std::vector<u128> v(T.ch[i].n); p.list = v.data(); p.chunk(T.ch[i], D, false, 2); for (size_t a = 0; a < v.size();) { if (len_of(v[a]) <= D + 1) { ns[i].push_back(v[a++]); continue; } const u64 pre = prefix(v[a], D + 1); p.B.start(pre, D + 1); for (; a < v.size() && prefix(v[a], D + 1) == pre; a++) p.B.add(v[a]); nc[i].emplace_back(); nc[i].back().pre = pre; p.B.finish(nc[i].back(), th); } arena.release(T.ch[i].at, T.ch[i].words); }, T.n < 5000);
-    std::vector<Chunk> c; for (auto& x : nc) c.insert(c.end(), x.begin(), x.end()); T.ch.swap(c); for (auto& x : ns) T.sh.insert(T.sh.end(), x.begin(), x.end()); std::sort(T.sh.begin(), T.sh.end()); T.D = D + 1; T.crown();
+static void deeper(Tree& X) {
+    const int D = X.D; std::vector<std::vector<Chunk>> nc(X.ch.size()); std::vector<std::vector<u128>> ns(X.ch.size());
+    tasks(X.ch.size(), [&](size_t i, int th) {
+        Pass& p = *pass[th]; p.F = &EMPTY; std::vector<u128> v(X.ch[i].n); p.list = v.data(); p.chunk(X.ch[i], D, false, 2); arena.release(X.ch[i].at, X.ch[i].words); X.ch[i].words = 0;
+        for (size_t a = 0; a < v.size();) { if (len_of(v[a]) <= D + 1) { ns[i].push_back(v[a++]); continue; } const u64 pre = prefix(v[a], D + 1); p.B.start(pre, D + 1); for (; a < v.size() && prefix(v[a], D + 1) == pre; a++) p.B.add(v[a]); nc[i].emplace_back(); nc[i].back().pre = pre; p.B.finish(nc[i].back()); }
+    }, X.n < 5000);
+    std::vector<Chunk> c; for (auto& x : nc) c.insert(c.end(), x.begin(), x.end()); X.ch.swap(c); for (auto& x : ns) X.sh.insert(X.sh.end(), x.begin(), x.end()); std::sort(X.sh.begin(), X.sh.end()); X.D = D + 1; X.crown();
 }
+// how many letters the windows of a chunk should have in common: chunks of about a thousand windows
+static int depth_for(const std::vector<Bag*>& bags) {
+    size_t n = 0; for (Bag* g : bags) n += g->size(); if (n < 20000) return 1; std::vector<u64> s; const size_t every = n / 20000; size_t left = every / 2; for (Bag* g : bags) for (size_t i = 0; i < g->b.size(); i++) { const size_t m = g->len(i); size_t j = left; for (; j < m; j += every) s.push_back(g->part(i)[j]); left = j - m; }
+    std::sort(s.begin(), s.end()); for (int D = 1; D < 12; D++) { double pairs = 0; for (size_t i = 0; i < s.size();) { Cursor c; c.go(s[i]); const u64 hi = c.m >= D ? c.hi[D] : s[i] + 1; size_t j = i; while (j < s.size() && s[j] < hi) j++; pairs += (double)(j - i) * (j - i - 1); i = j; } if (pairs / s.size() / (s.size() - 1) * n < 4000) return D; } return 12;
+}
+static void deepen(int D, size_t more) { while (T.D < 12 && (T.D < D || (T.ch.size() && (T.n + N.n + more) / T.ch.size() > 2000 && T.n / T.ch.size() > 1000))) { if (N.D != T.D) die("trees"); deeper(T); deeper(N); } }
 static void verify(const char* when) {                        // T against its own list: every window can be read from the root, sizes are right
     Big<u128> all; all.alloc(T.n); each([&](size_t i, u128 k) { all[i] = k; }); std::sort(all.p, all.p + all.n); size_t bad = 0; for (size_t i = 1; i < all.n; i++) bad += !(all[i - 1] < all[i]); if (bad) printf("%s: %zu windows twice\n", when, bad); bad = 0;
     for (size_t z = 0; z < all.n; z++) { const u128 k = all[z]; El e = T.root[open_of(k)]; const int m = len_of(k); int left = size_of(decode(k)) - CTX * open_of(k); if (T.rem[open_of(k)] > left) bad++; for (int i = 0; i < m; i++) { const int j = letter(k, i), y = e.need(j); left -= j ? WO : WC; if ((i == m - 1) != (y == 0) || y == 15 || (y && y > cap(left))) { if (bad++ < 3) printf("%s: %s letter %d: %d with %d left\n", when, text(decode(k)).c_str(), i, y, left); break; } if (y) e = child(e, j); } }
     if (bad) printf("%s: %zu of %zu windows wrong\n", when, bad, all.n);
 }
 static void save(const char* f) {
-    if (!build_tables(M)) { printf("numbers too large for %s\n", f); return; } std::vector<std::vector<u64>> v(256); { Big<u64> a; a.alloc(T.n); each([&](size_t i, u128 k) { a[i] = old_rank(decode(k)); }); const size_t P = 256; tasks(P, [&](size_t i, int) { v[i].assign(a.p + T.n * i / P, a.p + T.n * (i + 1) / P); }); }
-    Big<u64> s; sort_parts(v, s, false); FILE* o = fopen(f, "wb"); if (!o) { printf("cannot write %s\n", f); return; } u64 h[8] = {(u64)W, (u64)K, (u64)M, (u64)SA, (u64)SB, (u64)SMAX, 99, s.n}; bool ok = fwrite(h, 8, 8, o) == 8 && fwrite(s.p, 8, s.n, o) == s.n; ok = !fclose(o) && ok; printf("%s: %zu windows%s\n", f, s.n, ok ? "" : ", FAILED");
+    if (!build_tables(M)) { printf("numbers too large for %s\n", f); return; } Big<u64> s; s.alloc(T.n); each([&](size_t i, u128 k) { s[i] = old_rank(decode(k)); }); const size_t P = THREADS; std::vector<size_t> at; for (size_t p = 0; p <= P; p++) at.push_back(s.n * p / P);
+    tasks(P, [&](size_t p, int) { std::sort(s.p + at[p], s.p + at[p + 1]); }); for (size_t w = 1; w < P; w *= 2) tasks((P + 2 * w - 1) / (2 * w), [&](size_t q, int) { const size_t l = q * 2 * w, m = std::min(P, l + w), h = std::min(P, l + 2 * w); if (m < h) std::inplace_merge(s.p + at[l], s.p + at[m], s.p + at[h]); });
+    FILE* o = fopen(f, "wb"); if (!o) { printf("cannot write %s\n", f); return; } u64 h[8] = {(u64)W, (u64)K, (u64)M, (u64)SA, (u64)SB, (u64)SMAX, 99, s.n}; bool ok = fwrite(h, 8, 8, o) == 8 && fwrite(s.p, 8, s.n, o) == s.n; ok = !fclose(o) && ok; printf("%s: %zu windows%s\n", f, s.n, ok ? "" : ", FAILED");
 }
 static void setup(int smax) {
     SMAX = smax; CTX = SB; WC = SA; WO = SA + SB; M = 0; for (int o = 0; o < W; o++) for (int r = 0; r < W; r++) for (int up = 0; up <= 60; up++) { int down = o + up - r; if (down >= 0 && CTX * o + WO * up + WC * down <= SMAX) M = std::max(M, up + down); } if (M > MAXM) die("windows too long");
 }
 static size_t resident() { FILE* f = fopen("/proc/self/statm", "r"); long a = 0, b = 0; if (f) { if (fscanf(f, "%ld %ld", &a, &b) != 2) b = 0; fclose(f); } return (size_t)b * sysconf(_SC_PAGESIZE); }
+static double peak() { struct rusage r; getrusage(RUSAGE_SELF, &r); return r.ru_maxrss * 1024e-9; }
+// ---- rounds
+static std::vector<Walk*> walk; static double tw, ts, tu[5], tsmall; static u64 emitted; static Stat total; static int rounds, small_rounds, logs = 1, checks = 0;
+static bool has_win(const Found& k) { for (int o = 0; o < W; o++) if (k.n && is_in(k, croot[o])) return true; return false; }        // a window without letters
+struct Round { Change c; Stat st; double walk, sort; size_t found; bool win; };
+// The windows up to some smaller sizes have trees of their own. After every walk these boards are brought to an end first, the smallest ones before the others: a win on a
+// small board shows up at once, and small windows make many larger ones unnecessary
+struct Level { Tree t, n; Bag up; int was = 0, th = 1; }; static std::vector<Level*> lev; static bool below_top = false;
+struct Inside { Level& L; bool b; int at; Inside(int lv) : L(*lev[lv]), b(below_top), at(walk[0]->out - walk[0]->bag) { L.was = SMAX; L.th = THREADS; swap(); setup(low_size[lv]); if (T.n < 100000) THREADS = std::min(THREADS, 8); below_top = true; out(lv + 1); } ~Inside() { swap(); setup(L.was); THREADS = L.th; below_top = b; out(at); } void swap() { T.swap(L.t); N.swap(L.n); } static void out(int i) { for (auto w : walk) w->out = w->bag + i; } };
+static bool finish_level(int lv, Bag* also);
+// one walk and the update; lv = number of smaller levels
+static Round round(int lv, bool full, int from, int to, Bag* also) {
+    Round R; const double t0 = now(); int depth = 0; if (THREADS > 1) for (depth = 1; depth <= T.D && T.top.nodes[depth] < 100ull * THREADS; depth++) ; ticket = 0; LEAST = std::min(T.least, N.least); LEASTNEW = N.least; for (auto w : walk) w->lows = lv; parallel([&](int th) { walk[th]->run(full, depth); });
+    if (full) Walk::immediate(from, to, [&](const Word& w) { const u128 k = encode(w); if (T.n && pass[0]->contains(T, k, false)) return; const u64 v = rank_of(k); walk[0]->found(v, v, size_of(w)); });
+    std::vector<Bag*> bags; for (int i = 0; i < THREADS; i++) bags.push_back(walk[i]->out), R.st.add(walk[i]->st); const double t1 = now(); bool win = false; if (lv) { Bag* up = &lev[lv - 1]->up; win = finish_level(lv - 1, up); bags.push_back(up); }
+    const double t2 = now(); Found k; if (!win) { size_t n = 0; for (Bag* g : bags) n += g->size(); deepen(depth_for(bags), n); gather(bags, T.D, k); win = has_win(k); } else for (Bag* g : bags) g->clear();
+    const double t3 = now(); R.found = k.n; R.win = win; if (!win) R.c = update(k, also, lv ? low_size[lv - 1] : -1); R.walk = t1 - t0; R.sort = t3 - t2; if (!below_top) { tsmall += t2 - t1; tw += R.walk; ts += R.sort; for (int i = 0; i < 5; i++) tu[i] += R.c.t[i]; total.add(R.st); emitted += R.st.emit; } return R;
+}
+// the lists low[lv] have new windows for level lv: brings it to an end and gives all its new windows to the list also; true: Builder wins
+static bool finish_level(int lv, Bag* also) {
+    std::vector<Bag*> bags; size_t n = 0; for (auto w : walk) if (w->low[lv].size()) bags.push_back(&w->low[lv]), n += w->low[lv].size(); if (!n) return false; Inside in(lv); bool win = false; if (lv) { Bag* up = &lev[lv - 1]->up; win = finish_level(lv - 1, up); bags.push_back(up); n += up->size(); }
+    if (win) { for (Bag* g : bags) g->clear(); return true; } Found k; deepen(depth_for(bags), n); gather(bags, T.D, k); if (has_win(k)) return true; Change c = update(k, also, lv ? low_size[lv - 1] : -1); while (c.kept) { small_rounds++; const Round r = round(lv, false, 0, 0, also); if (r.win) return true; c = r.c; } return false;
+}
+// the levels get their windows from the full tree
+static void fill_levels() {
+    std::vector<std::vector<Bag*>> b(lev.size()); each([&](size_t, u128 k) { static std::mutex mu; const int z = size_of(decode(k)); for (size_t j = 0; j < lev.size(); j++) if (z <= low_size[j]) { const u64 v = rank_of(k); std::lock_guard<std::mutex> g(mu); walk[0]->low[j].push(v); } }); FILE* f = order_file; order_file = nullptr;
+    for (size_t j = 0; j < lev.size(); j++) { std::vector<Bag*> bp{&walk[0]->low[j]}; Inside in(j); T.clear(); N.clear(); T.D = N.D = depth_for(bp); T.crown(); if (bp[0]->size()) { Found k; gather(bp, T.D, k); update(k); Found none; update(none); } } order_file = f;
+}
 #ifndef NO_MAIN
 int main(int argc, char** argv) {
-    if (argc < 5) { fprintf(stderr, "usage: tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [load=FILE] [save=FILE] [order=FILE] [log=0/1/2] [check=1] [numa=1] [seg=LG]\n"); return 2; }
-    now(); W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); int last = 0, from = 0, logs = 1, checks = 0; const char *load = nullptr, *savef = nullptr, *order = nullptr;
+    if (argc < 5) { fprintf(stderr, "usage: tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [first=G,G,..] [load=FILE] [save=FILE] [order=FILE] [log=0/1/2] [check=1] [numa=1]\n"); return 2; }
+    now(); W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); int last = 0, from = 0; std::vector<int> gaps{3}; const char *load = nullptr, *savef = nullptr, *order = nullptr;
     for (int i = 4; i < argc; i++) { const char* a = argv[i]; auto val = [&](const char* k) { size_t n = strlen(k); return strncmp(a, k, n) ? nullptr : a + n; }; const char* v;
         if ((v = val("board="))) SA = 0, SB = 1, last = atoi(v) - 1; else if ((v = val("ends="))) SA = 1, SB = 0, last = atoi(v); else if ((v = val("size="))) { if (sscanf(v, "%d,%d,%d", &SA, &SB, &last) != 3) die("size=A,B,S"); }
-        else if ((v = val("from="))) from = atoi(v); else if ((v = val("load="))) load = v; else if ((v = val("save="))) savef = v; else if ((v = val("order="))) order = v; else if ((v = val("log="))) logs = atoi(v); else if ((v = val("check="))) checks = atoi(v); else if ((v = val("seg="))) arena.lg = atoi(v);
+        else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("first="))) { gaps.clear(); for (const char* p = v; *p;) { const int g = atoi(p); if (g > 0) gaps.push_back(g); while (*p && *p++ != ',') ; } } else if ((v = val("load="))) load = v; else if ((v = val("save="))) savef = v; else if ((v = val("order="))) order = v; else if ((v = val("log="))) logs = atoi(v); else if ((v = val("check="))) checks = atoi(v);
         else if ((v = val("numa="))) { unsigned long have[16] = {}; int mode; if (syscall(SYS_get_mempolicy, &mode, have, 1024, 0, 4 /* allowed nodes */) == 0) syscall(SYS_set_mempolicy, 3 /* interleave */, have, 1024); }
         else { fprintf(stderr, "unknown option %s\n", a); return 2; } }
-    if (W < 2 || W > MAXW || K < W || K > MAXK || THREADS < 1) die("sizes out of range"); setvbuf(stdout, nullptr, _IOLBF, 0); arena.open(); std::vector<Walk*> walk; for (int i = 0; i < THREADS; i++) walk.push_back(new Walk), pass.push_back(new Pass); T.clear(); N.clear(); EMPTY.clear();
-    setup(last); const int top_m = M; if (order) { if (!build_tables(top_m)) die("numbers too large for order="); order_file = fopen(order, "wb"); u64 h[8] = {}; fwrite(h, 8, 8, order_file); }
+    if (W < 2 || W > MAXW || K < W || K > MAXK || THREADS < 1) die("sizes out of range"); setvbuf(stdout, nullptr, _IOLBF, 0); arena.open(); for (int i = 0; i < THREADS; i++) walk.push_back(new Walk), pass.push_back(new Pass); T.clear(); N.clear(); EMPTY.clear(); std::sort(gaps.rbegin(), gaps.rend()); if (gaps.size() > LEVELS) die("too many levels");
+    setup(last); const int top_m = M; if (!count_tables(top_m)) die("numbers too large"); if (order) { if (!build_tables(top_m)) die("numbers too large for order="); order_file = fopen(order, "wb"); u64 h[8] = {}; if (!order_file || fwrite(h, 8, 8, order_file) != 8) die("cannot write the order file"); }
     if (!from) from = last;
-    if (load) { FILE* in = fopen(load, "rb"); u64 h[8]; if (!in || fread(h, 8, 8, in) != 8 || h[0] != (u64)W || h[1] != (u64)K || h[3] != (u64)SA || h[4] != (u64)SB || (int)h[5] > last) die("load: other sizes"); if (!build_tables(h[2])) die("load"); Big<u64> a; a.alloc(h[7]); if (fread(a.p, 8, a.n, in) != a.n) die("load: short file"); fclose(in);
-        const size_t P = THREADS * 4; std::vector<std::vector<u128>> v(P); tasks(P, [&](size_t i, int) { for (size_t j = a.n * i / P; j < a.n * (i + 1) / P; j++) { Word w; old_unrank(a[j], w); v[i].push_back(encode(w)); } }); Big<u128> k; sort_parts(v, k, true); setup(h[5]); T.D = 1; std::vector<Group> g; groups(k, 1, g, T.sh); build(T, k.p, g, k.n); from = SMAX + 1; if (order) build_tables(top_m); printf("%s: %zu windows, %.1fs\n", load, T.n, now()); if (last < from) from = last, setup(last); }
-    bool won = false; double tw = 0, ts = 0, tu[5] = {}; int rounds = 0; u64 emitted = 0; Stat total;
+    if (load) { FILE* in = fopen(load, "rb"); u64 h[8]; if (!in || fread(h, 8, 8, in) != 8 || h[0] != (u64)W || h[1] != (u64)K || h[3] != (u64)SA || h[4] != (u64)SB || (int)h[5] > last) die("load: other sizes"); if (!build_tables(h[2])) die("load"); std::vector<Bag> v(THREADS); std::vector<Bag*> vp; for (auto& x : v) vp.push_back(&x);
+        for (size_t left = h[7]; left;) { Big<u64> a; a.alloc(std::min<size_t>(left, 1 << 24)); if (fread(a.p, 8, a.n, in) != a.n) die("load: short file"); left -= a.n; tasks(a.n, [&](size_t i, int th) { Word w; old_unrank(a[i], w); v[th].push(rank_of(w)); }, false, 4096); } fclose(in);
+        setup(h[5]); T.D = N.D = depth_for(vp); Found k; gather(vp, T.D, k); std::vector<Group> g; groups(k, T.D, g, T.sh); build(T, k, g); k.clear(); from = SMAX + 1; if (order) build_tables(top_m); printf("%s: %zu windows, %.1fs\n", load, T.n, now()); if (last < from) from = last, setup(last); }
+    bool won = false; const bool loaded = load;
     for (int s = from; s <= last && !won; s++) {
-        setup(s); while (T.ch.size() && T.n / T.ch.size() > 1000 && T.D < 12) deeper(); bool full = true; N.D = T.D;
+        setup(s); { size_t n = 0; for (int g : gaps) if (s - g > 0) low_size[n++] = s - g; while (lev.size() < n) lev.push_back(new Level), lev.back()->t.clear(), lev.back()->n.clear(); while (lev.size() > n) lev.back()->t.clear(), lev.back()->n.clear(), delete lev.back(), lev.pop_back(); fill_levels(); }
         for (int r = 1;; r++) {
-            rounds++; int depth = 0; if (THREADS > 1) for (depth = 1; depth <= T.D && T.top.nodes[depth] < 100ull * THREADS; depth++) ; double t0 = now(); ticket = 0; LEAST = std::min(T.least, N.least); LEASTNEW = N.least; parallel([&](int th) { walk[th]->run(full, depth); }); if (full) walk[0]->immediate(s == from && !load ? 0 : s, s); double t1 = now(); tw += t1 - t0; Stat st; for (auto w : walk) st.add(w->st); total.add(st); emitted += st.emit;
-            std::vector<std::vector<u128>> v(THREADS); std::atomic<bool> win{false}; parallel([&](int th) { auto& o = walk[th]->out; const size_t n = o.size(); if (full && !th && T.n) { size_t z = 0; for (size_t i = 0; i < n; i++) if (!pass[0]->contains(T, o[i], false)) o[z++] = o[i]; o.resize(z); } v[th].swap(o); const size_t m = v[th].size(); v[th].resize(2 * m); for (size_t i = 0; i < m; i++) { if (!len_of(v[th][i])) win = true; v[th][m + i] = encode(mirror(decode(v[th][i]))); } });
-            if (win) { won = true; break; } Big<u128> k; sort_parts(v, k, true); double t2 = now(); ts += t2 - t1; Change c = update(k); for (int i = 0; i < 5; i++) tu[i] += c.t[i]; full = false; if (checks) verify(("size " + std::to_string(s) + " round " + std::to_string(r)).c_str());
-            if (logs > 1) printf("  size %d round %d: new %zu, kept %zu, older ones dropped %zu, now %zu | %zu of %zu chunks rebuilt | walk %.2fs sort %.2fs update %.2f %.2f %.2f %.2f %.2fs | %.1fs, %.2f GB | pre %.3g rec %.3g (open %.3g) letters %.3g made %.3g found %.3g\n", s, r, c.fresh, c.kept, c.gone, T.n + N.n, c.rebuilt, T.ch.size(), t1 - t0, t2 - t1, c.t[0], c.t[1], c.t[2], c.t[3], c.t[4], now(), resident() / 1e9, (double)st.pre, (double)st.rec, (double)st.open, (double)st.tries, (double)st.made, (double)st.emit);
-            if (!k.n) break;
+            rounds++; const double t0 = now(), s0 = tsmall; Round R = round(lev.size(), r == 1, s == from && !loaded ? 0 : s, s, nullptr); if (R.win) { won = true; break; } const Change& c = R.c; if (checks) verify(("size " + std::to_string(s) + " round " + std::to_string(r)).c_str());
+            if (logs > 1) printf("  size %d round %d: new %zu, kept %zu, older ones dropped %zu, now %zu | %zu of %zu chunks rebuilt | walk %.2fs small %.2fs sort %.2fs update %.2f %.2f %.2f %.2f %.2fs | %.1fs, %.2f GB, peak %.2f, trees %.2f in %.2f | pre %.3g rec %.3g (open %.3g) letters %.3g made %.3g found %.3g\n", s, r, c.fresh, c.kept, c.gone, T.n + N.n, c.rebuilt, T.ch.size(), R.walk, tsmall - s0, R.sort, c.t[0], c.t[1], c.t[2], c.t[3], c.t[4], now(), resident() / 1e9, peak(), arena.used * 8 / 1e9, arena.held() / 1e9, (double)R.st.pre, (double)R.st.rec, (double)R.st.open, (double)R.st.tries, (double)R.st.made, (double)R.st.emit);
+            (void)t0; if (!c.fresh) break;
         }
-        if (won) { Big<u128> none; update(none); } if (logs) printf("size %d: %zu windows%s, %d rounds, %.2fs, %.2f GB (tree %.2f GB, %zu chunks of %d letters)\n", s, T.n, won ? " WIN" : "", rounds, now(), resident() / 1e9, arena.used * 8 / 1e9, T.ch.size(), T.D);
+        if (won) { FILE* f = order_file; order_file = nullptr; Found none; update(none); order_file = f; } if (logs) printf("size %d: %zu windows%s, %d rounds (%d small), %.2fs, peak %.2f GB (tree %.2f GB, %zu chunks of %d letters)\n", s, T.n, won ? " WIN" : "", rounds, small_rounds, now(), peak(), arena.used * 8 / 1e9, T.ch.size(), T.D);
     }
     std::atomic<u64> by[32] = {}; each([&](size_t, u128 k) { by[len_of(k)]++; }); printf("Builder %s | %zu windows:", won ? "WINS" : "LOSES", T.n); for (int i = 0; i < 32; i++) if (by[i]) printf(" %d:%llu", i, (unsigned long long)by[i]);
-    printf(" | %d rounds, %llu found, %.2fs: walk %.2f sort %.2f found tree %.2f its tidy %.2f merge %.2f top %.2f new tree %.2f\n", rounds, (unsigned long long)emitted, now(), tw, ts, tu[0], tu[1], tu[2], tu[3], tu[4]);
+    printf(" | %d rounds, %llu found, %.2fs, peak %.2f GB: walk %.2f small boards %.2f sort %.2f found tree %.2f its tidy %.2f merge %.2f top %.2f new tree %.2f\n", rounds, (unsigned long long)emitted, now(), peak(), tw, tsmall, ts, tu[0], tu[1], tu[2], tu[3], tu[4]);
     printf("walk: pre %.3g rec %.3g (open %.3g) letters %.3g made %.3g\n", (double)total.pre, (double)total.rec, (double)total.open, (double)total.tries, (double)total.made);
-    if (order_file) { u64 h[8] = {(u64)W, (u64)K, (u64)top_m, (u64)SA, (u64)SB, (u64)last, 99, order_n}; fseek(order_file, 0, SEEK_SET); fwrite(h, 8, 8, order_file); fclose(order_file); } if (savef) save(savef); return 0;
+    if (order_file) { u64 h[8] = {(u64)W, (u64)K, (u64)top_m, (u64)SA, (u64)SB, (u64)last, 99, order_n}; fseek(order_file, 0, SEEK_SET); if (fwrite(h, 8, 8, order_file) != 8 || fclose(order_file)) die("cannot write the order file"); } if (savef) save(savef); return 0;
 }
 #endif
