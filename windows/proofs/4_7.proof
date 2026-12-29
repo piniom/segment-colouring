@@ -1,0 +1,62 @@
+4 7
+1 ABC[abDEcF]def ABC[ZabDEcFz]def
+2 ABC[abcDEF]def ABC[ZabcDEFz]def
+3 ABC[aDbEcF]def ABC[ZaDbEcFz]def
+4 ABC[abDcEF]def ABC[ZabDcEFz]def
+5 ABC[aDbcECdBeA]cba ABC[ZaDbcEzCdBeA]cba new:3
+6 ABC[abcDEA]dea ABC[ZabcDEzA]dea new:1
+7 ABC[abDcEA]dea ABC[ZabDcEzA]dea new:3
+8 ABC[abDcEBdF]ebf ABC[aZbDcEzBdF]ebf A:3 F:3
+9 ABC[abDcEBdA]eba ABC[ZabDcEzBdA]eba new:3
+10 ABC[aDbcEBdA]eba ABC[aDbZcEBdAz]eba new:3
+11 ABC[aDbcEBdCeA]bca ABC[aDbcEZBdCeAz]bca new:1
+12 ABC[abcDAdEFaC]efc ABC[abZcDAzdEFaC]efc B:1 E:7 F:7
+13 AB[CabDcAEdB]aeb AB[ZCabDzcAEdB]aeb E:10 new:1
+14 AB[CaDbcAdBE]abe AB[ZCaDbzcAdBE]abe E:7 new:4
+15 AB[CabDcAdEF]aef AB[ZCabDzcAdEF]aef E:8 F:7
+16 ABC[abDcABdC]abc ABC[abDcZABdCz]abc new:7
+17 AB[aCbDcEBdA]eba AB[ZaCbDzcEBdA]eba E:5 new:1
+18 AB[CaDbcBdAE]bae AB[ZCaDbzcBdAE]bae E:7 new:4
+19 AB[CaDbcdBAE]bae AB[ZCaDbzcdBAE]bae E:6 new:2
+20 ABC[abcDAdBaEF]bef ABC[abcDZAdBzaEF]bef C:1 E:6 F:6
+21 ABC[abDcACdB]acb ABC[abDcZACdBz]acb new:7
+22 ABC[abDcEBdeDC]bdc ABC[abDcEZBdeDCz]bdc A:7 new:4
+23 AB[aCbDcBEdA]bea AB[ZaCbDzcBEdA]bea E:11 new:1
+24 AB[aCbAcBD]abd AB[ZaCbzAcBD]abd D:16 new:14
+25 A[BaCbDcAE]dae A[ZBaCzbDcAE]dae D:18 E:7 new:4
+26 A[BaCbcDAE]dae A[ZBaCzbcDAE]dae D:19 E:6 new:2
+27 AB[abCAcDEaB]deb AB[ZabCzAcDEaB]deb D:23 E:17 new:15
+28 AB[aCbBcAD]bad AB[ZaCbzBcAD]bad D:21 new:18
+29 AB[abCBcAbDE]ade AB[ZabCBzcAbDE]ade D:22 E:7 new:4
+30 A[BaCbDcABd]ab A[ZBaCzbDcABd]ab D:21 new:13
+31 A[BaCbAcDE]ade A[ZBaCzbAcDE]ade D:14 E:7 new:4
+32 A[BaCbAcDBaE]dbe A[ZBaCzbAcDBaE]dbe D:16 E:9 new:8
+33 A[BaCbAcDaC]dc A[BaCbAcZDaCz]dc B:24 new:31
+34 AB[aCbAcBCaDb]cd AB[aCbAcBZCaDbz]cd new:24
+35 A[aBCbADc]ad A[ZaBzCbADc]ad C:28 D:30 new:25
+36 ABC[abcDCdEF]cef ABC[abZcDzCdEF]cef A:31 B:31 E:24 F:31
+37 A[BCabAcBaC]bc A[ZBCazbAcBaC]bc new:24
+38 ABC[abcDdBEF]bef ABC[abcDZdBzEF]bef A:20 C:29 E:26 F:26
+39 A[BaCbAcDCa]dc A[BaCbAcZDCaz]dc B:24 new:31
+40 A[BaAbCaBc]b A[ZBazAbCaBc]b C:37 new:39
+41 A[aBbAC]ac A[aBZbACz]ac new:35
+42 ABC[abcDdAEF]aef ABC[aZbcDzdAEF]aef A:36 E:27 F:12
+43 A[BaCbAcDaEd]e A[BaCbAcDZaEdz]e B:32 C:39 new:31
+44 AB[abABCaDb]cd AB[aZbAzBCaDb]cd C:34 D:24 new:24
+45 A[aBbABa]b A[aBbAZBaz]b new:41
+46 A[BaCbcBC]bc A[ZBaCzbcBC]bc new:44
+47 A[BabACaDc]d A[BaZbAzCaDc]d C:40 D:33 new:43
+48 A[aBbCBc]b A[ZaBzbCBc]b C:46 new:47
+49 A[aAaB]b A[ZazAaB]b B:45 new:48
+50 [AaBAb]a [ZzAaBAb]a A:49 B:45 new:48
+51 AB[abCcDEF]def AB[ZabzCcDEF]def C:49 D:41 E:38 F:42
+52 [AaA]a [AaZAz]a new:50
+53 AB[abCcDEA]dea AB[abCcZDEAz]dea B:41 C:49 new:51
+54 AB[abCcDA]da AB[abCcZDAz]da B:41 C:49 new:53
+55 A[aBbCA]ca A[ZazBbCA]ca B:49 C:41 new:54
+56 AB[abCcDE]de AB[ZabzCcDE]de C:49 D:41 E:55 new:51
+57 A[aBbCD]cd A[ZazBbCD]cd B:49 C:41 D:55 new:56
+58 A[aBbC]c A[aBbZCz]c A:41 B:49 new:57
+59 A[aB]b A[aZzB]b A:49 B:49 new:58
+60 [A]a [ZzA]a A:52 new:59
+61 [] [Zz] new:60

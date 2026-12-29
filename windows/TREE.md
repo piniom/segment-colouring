@@ -5,7 +5,7 @@ Written by Claude, 29 December 2026. **Not reviewed by a person.**
 
 ```bash
 g++ -O2 -march=native -std=c++17 -pthread tree.cpp -o tree
-./tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [first=G,G,..] [load=FILE] [save=FILE] [order=FILE] [log=0/1/2] [check=1] [numa=1] [group=G]
+./tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [first=G,G,..] [load=FILE] [save=FILE] [order=FILE] [resume=FILE] [log=0/1/2] [check=1] [numa=1] [group=G]
 ```
 
 `-O3` gives no more speed. g++ 15.2 with `-O3` translates one loop wrongly (the first version crashed at once on such a machine); the program now
@@ -18,6 +18,8 @@ keeps that loop away from the optimiser, and all tests pass with g++ 13.3 and 15
   `first=0` turns it off; `first=4,2` uses two small trees (no better in the tests).
 - `save=`, `load=`: the files of `win3`. `count`, `front`, `dump` read them.
 - `order=FILE`: windows in the order of discovery for `proof` and `proof2`. Works with `from=`.
+- `resume=FILE`: goes on with the order file of a run that was stopped while it did its last size (same limits as before). New windows are added
+  at the end of that file, so it is good for `plan` and `proof2` afterwards. Tested on 7 12 at 17: the same windows from six different stopping points.
 - `check=1`: reads the whole tree back after every round (slow, for tests). `numa=1`: spreads the memory over all sockets.
 - `group=G`: size of the parts in which the tree is built and changed (default 10000: the number of windows that a window sees in its own part). Only for tests.
 - `log=2`: one line per round.

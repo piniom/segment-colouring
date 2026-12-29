@@ -41,6 +41,62 @@ At most 16 intervals on the board and 166 inserts, 131,994 positions in the file
 ./proof o813.ord 8_13.strategy && python3 check_strategy.py 8_13.strategy
 ```
 
+## Result: cliques of 7, 12 colours
+
+Builder forces 12 colours with cliques of 7 (found on 29 December 2026; 11 was the known bound, 13 is the most that is possible). With 19 free end
+points he loses, with 20 he wins. The strategy has 14,038,181 positions, at most 17 intervals on the board and at most 184 inserts.
+`cxx/strategy_check` (96 seconds, 3 GB) and `check_strategy.py` (7 minutes) accept it. On 4 cores:
+
+```bash
+./tree 7 12 4 ends=20 from=10 order=o712.ord                  # Builder WINS: about 50 minutes, 12 GB of memory, 7.7 GB for the order file
+./plan o712.ord 4 7_12.plan                                   # 3 minutes, 6 GB: the 963,788 windows that are needed, out of 957 million in the file
+./strategy 7_12.plan 7 12 4 7_12.strategy                     # half a minute
+```
+
+The run was stopped after 40 minutes, most likely for lack of memory, and went on from its order file with `resume=` (11 minutes). As with 5 9 the
+turning point is the window `[AaAa]`, two separate intervals of the same colour. It came up after about 916 million windows, and from then on small
+windows win one after the other.
+
+## Short proofs
+
+A win can also be written as a list of windows (the parts of a board explained under "Idea"). Every line has a window, Builder's insert, and for
+every colour that the Algorithm can give the number of an earlier line. The last line is the empty board. That is much shorter than a strategy
+file, which lists every position:
+
+| file | Builder forces | lines |
+|---|---|---|
+| `proofs/4_7.proof` | 7 colours with cliques of 4 | 61 |
+| `proofs/6_10.proof` | 10 colours with cliques of 6 | 298 |
+| `proofs/8_13.proof` | 13 colours with cliques of 8 | 6,139 |
+
+```bash
+python3 check_proof.py proofs/8_13.proof                      # a few seconds; --show prints every line
+```
+
+`check_proof.py` shares nothing with the solvers and has about 80 lines. It checks for every line that the insert changes nothing else,
+that no clique is too large, that no answer of the Algorithm is missing, and that every answer contains the window of the earlier line (or its
+mirror image, with the colours renamed). How to read a window: `AB[abC]c` has the intervals A and B open at the left cut, then A ends, B ends,
+and an interval of colour C begins that is still open at the right cut. `new` stands for every colour that does not occur in the window. For
+example the last lines for 7 colours:
+
+```
+56 AB[abCcDE]de AB[ZabzCcDE]de C:49 D:41 E:55 new:51
+57 A[aBbCD]cd A[ZazBbCD]cd B:49 C:41 D:55 new:56
+58 A[aBbC]c A[aBbZCz]c A:41 B:49 new:57
+59 A[aB]b A[aZzB]b A:49 B:49 new:58
+60 [A]a [ZzA]a A:52 new:59
+61 [] [Zz] new:60
+```
+
+The files are small because the plan was improved many times (`slim` for small order files, `proof3` for larger ones). They are not known to be
+the smallest possible. How they were made:
+
+```bash
+./tree 4 7 1 ends=10 order=o47.ord && ./slim 4_7.plan 1000 2 o47.ord && python3 write_proof.py 4_7.plan 4 7 4_7.proof
+./tree 6 10 1 ends=13 from=13 order=o610.ord && ./slim 6_10.plan 400 2 o610.ord && python3 write_proof.py 6_10.plan 6 10 6_10.proof
+./proof3 o813.ord 8_13.strategy 4 30 8_13.plan && python3 write_proof.py 8_13.plan 8 13 8_13.proof      # o813.ord as above
+```
+
 ## Idea
 
 A board is a word: every interval gives a left end and, later, a right end. Intervals close in the order in which they
@@ -69,13 +125,17 @@ stored window. The size of a window is `A * (end points inside) + B * (intervals
 | `front.cpp` | share of all windows with m end points that win |
 | `proof.cpp` | turns a win into a strategy file in the format of `cxx/README.md` |
 | `proof2.cpp` | the same for very large order files: 15 bytes per window instead of 40, several threads, can also write the list of needed windows |
+| `plan.cpp`, `strategy.cpp` | the two halves of `proof2` for order files larger than the memory: the needed windows (about 4 bytes per window of the file), and the strategy file from them |
+| `proof3.cpp` | `proof2` with better plans: made several times, with prices learned from the last plan. Writes the list of needed windows too |
+| `slim.cpp` | the shortest list of windows it can find for a win, for small order files: `slim <plan file> <rounds> <seed> <order file> [order file ...]` |
+| `write_proof.py`, `check_proof.py` | a list of windows as a proof with line numbers, and its separate checker |
 | `peek.cpp` | shows the small windows of an order file, also while it is being written |
 | `pick.cpp`, `join.cpp` | the small windows of an order file as a file for `load=`; several order files as one |
 | `check_strategy.py` | separate checker for strategy files |
 | `dump.cpp` | windows as text: `AB[aCb]c` = A and B open at the left cut, C open at the right cut |
 
 ```bash
-for f in tree win2 win3 count front proof proof2 peek pick join dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
+for f in tree win2 win3 count front proof proof2 proof3 plan strategy slim peek pick join dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
 ./win2 <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [passes=P] [slots=lg] [words=lg] [save=FILE] [order=FILE] [log=seconds]
 ```
 
@@ -118,7 +178,7 @@ Any faster version must give the same numbers of smallest windows (last line of 
 | `win3 5 9 4 board=13 slots=26 words=26` | LOSES, 37 min | 17,164,416 |
 | `tree 5 9 4 ends=19 from=8` | LOSES, 5 min | 25,985,624 |
 | `win2 7 12 4 ends=13` / `14` / `15` / `16` | LOSES | 9,660 / 32,638 / 129,498 / 577,696 |
-| `tree 7 12 4 ends=17 from=8` / `18` / `19` | LOSES | 4,515,755 / 23,619,167 / 115,933,871 |
+| `tree 7 12 4 ends=17 from=8` / `18` / `19` / `20` | LOSES, LOSES, LOSES, WINS | 4,515,755 / 23,619,167 / 115,933,871 / - |
 | `tree 6 11 4 ends=17 from=8` / `18` / `19` / `20` / `21` / `22` | LOSES | 95,160 / 879,752 / 1,667,682 / 6,678,869 / 25,631,759 / 156,602,306 |
 | `tree 8 14 4 ends=17 from=8` / `18` / `19` | LOSES | 445,993 / 1,797,389 / 7,837,080 |
 | `win3 8 13 4 ends=13` / `14` / `15` / `16` | LOSES, LOSES, LOSES, WINS | 41,798 / 259,232 / 805,989 / - |
@@ -164,6 +224,13 @@ Tested on 29 December, so that nobody has to try them again:
   an interval, colours left after the best insert, distance between equal colours, repeated colours) keeps 95% of the needed windows and 15% of
   all. The search with it is as strong as one with a smaller `ends=` and the same number of windows, and it misses the win at 20.
 - Colours that do not matter, because every new interval that meets them also meets the same colour elsewhere: 30% fewer windows (5 9 at 16).
+- Storing only windows from which no interval can be taken out. In most stored windows Builder still wins when some interval is removed. The share of
+  windows that need all their intervals is 20, 13, 8 and 4% for 5 9 at 14 to 17, 3 and 1% for 7 12 at 16 and 17, 2% for 8 14 at 16 to 19, and 14 to
+  35% for 6 11 at 17 to 20. A first solver that stores only those agrees with the others where it ends (4 7 loses at 8 and wins at 9; 5 9 loses at
+  11 to 13; 6 10 loses at 10 and 11). But it has to look at 100 to 1000 times as many boards, and 4 7 needs the same `ends=` for a win.
+- Other ways to write a window. Windows with the same ending can share it in memory (5 times fewer nodes for 5 9, 11 to 16 times for 7 12), so the order and the
+  names of the letters matter. The present ones are the best of four; the others need 15 to 90% more nodes. Letting the shared part rename
+  the colours saves only 10% more.
 
 ## Forward search (work in progress)
 

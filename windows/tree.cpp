@@ -751,16 +751,17 @@ static bool finish_level(int lv, Bag* also) {
 }
 // the levels get their windows from the full tree
 static void fill_levels() {
-    std::vector<std::vector<Bag*>> b(lev.size()); each([&](size_t, u128 k) { static std::mutex mu; const int z = size_of(decode(k)); for (size_t j = 0; j < lev.size(); j++) if (z <= low_size[j]) { const u64 v = rank_of(k); std::lock_guard<std::mutex> g(mu); walk[0]->low[j].push(v); } }); FILE* f = order_file; order_file = nullptr;
+    std::vector<std::vector<Bag*>> b(lev.size()); auto take = [&] { each([&](size_t, u128 k) { static std::mutex mu; const int z = size_of(decode(k)); for (size_t j = 0; j < lev.size(); j++) if (z <= low_size[j]) { const u64 v = rank_of(k); std::lock_guard<std::mutex> g(mu); walk[0]->low[j].push(v); } }); }; take(); T.swap(N); take(); T.swap(N);      // N is empty unless a stopped run goes on
+    FILE* f = order_file; order_file = nullptr;
     for (size_t j = 0; j < lev.size(); j++) { std::vector<Bag*> bp{&walk[0]->low[j]}; Inside in(j); T.clear(); N.clear(); T.D = N.D = depth_for(bp); T.crown(); if (bp[0]->size()) { Found k; gather(bp, T.D, k); update(k); Found none; update(none); } } order_file = f;
 }
 #ifndef NO_MAIN
 int main(int argc, char** argv) {
-    if (argc < 5) { fprintf(stderr, "usage: tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [first=G,G,..] [load=FILE] [save=FILE] [order=FILE] [log=0/1/2] [check=1] [numa=1]\n"); return 2; }
-    now(); W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); int last = 0, from = 0; std::vector<int> gaps{3}; const char *load = nullptr, *savef = nullptr, *order = nullptr;
+    if (argc < 5) { fprintf(stderr, "usage: tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [first=G,G,..] [load=FILE] [save=FILE] [order=FILE] [resume=FILE] [log=0/1/2] [check=1] [numa=1]\n"); return 2; }
+    now(); W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); int last = 0, from = 0; std::vector<int> gaps{3}; const char *load = nullptr, *savef = nullptr, *order = nullptr, *resume = nullptr;
     for (int i = 4; i < argc; i++) { const char* a = argv[i]; auto val = [&](const char* k) { size_t n = strlen(k); return strncmp(a, k, n) ? nullptr : a + n; }; const char* v;
         if ((v = val("board="))) SA = 0, SB = 1, last = atoi(v) - 1; else if ((v = val("ends="))) SA = 1, SB = 0, last = atoi(v); else if ((v = val("size="))) { if (sscanf(v, "%d,%d,%d", &SA, &SB, &last) != 3) die("size=A,B,S"); }
-        else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("first="))) { gaps.clear(); for (const char* p = v; *p;) { const int g = atoi(p); if (g > 0) gaps.push_back(g); while (*p && *p++ != ',') ; } } else if ((v = val("load="))) load = v; else if ((v = val("save="))) savef = v; else if ((v = val("order="))) order = v; else if ((v = val("log="))) logs = atoi(v); else if ((v = val("check="))) checks = atoi(v);
+        else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("first="))) { gaps.clear(); for (const char* p = v; *p;) { const int g = atoi(p); if (g > 0) gaps.push_back(g); while (*p && *p++ != ',') ; } } else if ((v = val("load="))) load = v; else if ((v = val("save="))) savef = v; else if ((v = val("order="))) order = v; else if ((v = val("resume="))) resume = v; else if ((v = val("log="))) logs = atoi(v); else if ((v = val("check="))) checks = atoi(v);
         else if ((v = val("group="))) GROUP = atoi(v); else if ((v = val("numa="))) {
 #ifdef __linux__
             unsigned long have[16] = {}; int mode; if (syscall(SYS_get_mempolicy, &mode, have, 1024, 0, 4 /* allowed nodes */) == 0) syscall(SYS_set_mempolicy, 3 /* interleave */, have, 1024);
@@ -773,11 +774,18 @@ int main(int argc, char** argv) {
     if (load) { FILE* in = fopen(load, "rb"); u64 h[8]; if (!in || fread(h, 8, 8, in) != 8 || h[0] != (u64)W || h[1] != (u64)K || h[3] != (u64)SA || h[4] != (u64)SB || (int)h[5] > last) die("load: other sizes"); if (!build_tables(h[2])) die("load"); std::vector<Bag> v(THREADS); std::vector<Bag*> vp; for (auto& x : v) vp.push_back(&x);
         for (size_t left = h[7]; left;) { Big<u64> a; a.alloc(std::min<size_t>(left, 1 << 24)); if (fread(a.p, 8, a.n, in) != a.n) die("load: short file"); left -= a.n; tasks(a.n, [&](size_t i, int th) { Word w; old_unrank(a[i], w); v[th].push(rank_of(w)); }, false, 4096); } fclose(in);
         setup(h[5]); T.D = N.D = depth_for(vp); Found k; gather(vp, T.D, k); std::vector<Group> g; groups(k, T.D, g, T.sh); build(T, k, g); k.clear(); from = SMAX + 1; if (order) build_tables(top_m); printf("%s: %zu windows, %.1fs\n", load, T.n, now()); if (last < from) from = last, setup(last); }
-    bool won = false; const bool loaded = load;
+    if (resume) {                                             // goes on with the order file of a run that was stopped while it did the last size
+        if (!build_tables(top_m)) die("numbers too large for resume="); order_file = nullptr; FILE* in = fopen(resume, "rb"); if (!in) die("resume: no file"); fseek(in, 0, SEEK_END); const size_t all = (ftell(in) - 64) / 8, tail = std::min<size_t>(all, 20000000); fseek(in, 64, SEEK_SET); setup(last); size_t at = 0;
+        while (at < all) { const size_t n = std::min<size_t>(40000000, at < all - tail ? all - tail - at : all - at); std::vector<Bag> v(THREADS); std::vector<Bag*> vp; for (auto& x : v) vp.push_back(&x); { Big<u64> a; a.alloc(n); if (fread(a.p, 8, n, in) != n) die("resume: short file"); tasks(n, [&](size_t i, int th) { Word w; old_unrank(a[i], w); v[th].push(rank_of(w)); }, false, 4096);
+                if (at + n == all) { std::sort(a.p, a.p + n); tasks(n, [&](size_t i, int th) { Word w; old_unrank(a[i], w); w = mirror(w); if (std::binary_search(a.p, a.p + n, old_rank(w))) return; const u128 k = encode(w); if (!pass[th]->contains(T, k, false) && !pass[th]->contains(N, k, false)) v[th].push(rank_of(k)); }, false, 4096); }        // the file may end between a window and its mirror image
+                a.free(); }
+            at += n; deepen(depth_for(vp), n); Found k; gather(vp, T.D, k); const Change c = update(k); if (checks) verify("resume"); printf("%s: %zu of %zu, kept %zu, dropped %zu, now %zu, %.1fs, %.2f GB\n", resume, at, all, c.kept, c.gone, T.n + N.n, now(), resident() / 1e9); }
+        fclose(in); order_file = fopen(resume, "r+b"); if (!order_file || fseek(order_file, 64 + 8 * all, SEEK_SET)) die("resume: cannot write"); order_n = all; from = last; }
+    bool won = false; const bool loaded = load || resume;
     for (int s = from; s <= last && !won; s++) {
         setup(s); { size_t n = 0; for (int g : gaps) if (s - g > 0) low_size[n++] = s - g; while (lev.size() < n) lev.push_back(new Level), lev.back()->t.clear(), lev.back()->n.clear(); while (lev.size() > n) lev.back()->t.clear(), lev.back()->n.clear(), delete lev.back(), lev.pop_back(); fill_levels(); }
         for (int r = 1;; r++) {
-            rounds++; const double t0 = now(), s0 = tsmall; Round R = round(lev.size(), r == 1, s == from && !loaded ? 0 : s, s, nullptr); if (R.win) { won = true; break; } const Change& c = R.c; if (checks) verify(("size " + std::to_string(s) + " round " + std::to_string(r)).c_str());
+            rounds++; const double t0 = now(), s0 = tsmall; Round R = round(lev.size(), r == 1 && !resume, s == from && !loaded ? 0 : s, s, nullptr); if (R.win) { won = true; break; } const Change& c = R.c; if (checks) verify(("size " + std::to_string(s) + " round " + std::to_string(r)).c_str());
             if (logs > 1) printf("  size %d round %d: new %zu, kept %zu, older ones dropped %zu, now %zu | %zu of %zu chunks rebuilt | walk %.2fs small %.2fs sort %.2fs update %.2f %.2f %.2f %.2f %.2fs | %.1fs, %.2f GB, peak %.2f, trees %.2f in %.2f | pre %.3g rec %.3g (open %.3g) letters %.3g made %.3g found %.3g\n", s, r, c.fresh, c.kept, c.gone, T.n + N.n, c.rebuilt, T.ch.size(), R.walk, tsmall - s0, R.sort, c.t[0], c.t[1], c.t[2], c.t[3], c.t[4], now(), resident() / 1e9, peak(), arena.used * 8 / 1e9, arena.held() / 1e9, (double)R.st.pre, (double)R.st.rec, (double)R.st.open, (double)R.st.tries, (double)R.st.made, (double)R.st.emit);
             (void)t0; if (!c.fresh) break;
         }

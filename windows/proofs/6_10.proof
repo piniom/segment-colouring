@@ -1,0 +1,299 @@
+6 10
+1 ABCD[EabcFGHdI]efghi ABCD[ZEabcFGHdIz]efghi
+2 ABCD[EabFcdGHI]efghi ABCD[ZEabFcdGHIz]efghi
+3 ABCDE[abcdBFGHeI]bfghi ABCDE[ZabcdBFGHeIz]bfghi
+4 ABCD[EaFbcGdHI]efghi ABCD[ZEaFbcGdHIz]efghi
+5 ABCD[EabFcGdHI]efghi ABCD[ZEabFcGdHIz]efghi
+6 ABCD[EabFGcHdI]efghi ABCD[ZEabFGcHdIz]efghi
+7 ABCDE[abcdFCGHeI]fcghi ABCDE[ZabcdFCGHeIz]fcghi
+8 ABCD[EaFbGcHdI]efghi ABCD[ZEaFbGcHdIz]efghi
+9 ABCD[abcEFdGH]efgh ABCD[ZabcEFdGHz]efgh new:2
+10 ABCD[abEFcGdH]efgh ABCD[ZabEFcGdHz]efgh new:6
+11 ABCD[abcEFGdH]efgh ABCD[ZabcEFGdHz]efgh new:1
+12 ABCD[abEcFdGH]efgh ABCD[ZabEcFdGHz]efgh new:5
+13 ABCD[abcdEFGH]efgh ABCD[aZbcdEFGzH]efgh A:11 H:11 new:11
+14 ABCD[abEcFGdH]efgh ABCD[ZabEcFGdHz]efgh new:4
+15 ABCD[abcEdFGH]efgh ABCD[aZbcEdFGzH]efgh A:14 H:14 new:14
+16 ABCDE[abcdeCFGHA]cfgha ABCDE[ZabcdeCFGHzA]cfgha new:3
+17 ABCDE[abcdeFDGHA]fdgha ABCDE[ZabcdeFDGHzA]fdgha new:7
+18 ABCD[aEbFcGdH]efgh ABCD[ZaEbFcGdHz]efgh new:8
+19 ABCD[aEbcdFGCDeBfA]gcdba ABCD[aEbcdFZGCDeBfAz]gcdba new:11
+20 ABCD[aEbcFdGeBCA]fgbca ABCD[aEbZcFdGeBCAz]fgbca new:18
+21 ABCD[aEbcdFGBDeCfA]gbdca ABCD[aEbcdFZGBDeCfAz]gbdca new:11
+22 ABCD[aEbcFdGDBeCfA]gdbca ABCD[aEbcFdZGDBeCfAz]gdbca new:14
+23 ABCD[aEbcFdGBDeCfA]gbdca ABCD[aEbcFdZGBDeCfAz]gbdca new:14
+24 ABCD[aEbcdFGDBeCfA]gdbca ABCD[aEbcdFZGDBeCfAz]gdbca new:11
+25 ABCD[aEbFcdGCDeBfA]gcdba ABCD[aEbFcZdGCDeBfAz]gcdba new:18
+26 ABCD[aEbFcdGDCeBfA]gdcba ABCD[aEbFcZdGDCeBfAz]gdcba new:18
+27 ABCD[aEbFcdGCeBfA]gcba ABCD[ZaEbFcdGzCeBfA]gcba new:18
+28 ABCD[aEbcdFGDAeB]fgdab ABCD[aEbZcdFGDAeBz]fgdab new:10
+29 ABCD[aEbcFdGDeAB]fgdab ABCD[aEbZcFdGDeABz]fgdab new:18
+30 ABCD[aEbFcdGeDCBfA]gdcba ABCD[aEbFcZdGeDCBfAz]gdcba new:18
+31 ABCD[aEbcdFGBAe]fgba ABCD[aEbZcdFGBAez]fgba new:10
+32 ABCD[abcEFdGA]efga ABCD[ZabcEFdGzA]efga new:10
+33 ABCD[aEbcFdGBAe]fgba ABCD[aEbZcFdGBAez]fgba new:18
+34 ABCD[abEcFdGDBeA]fgdba ABCD[abEZcFdGDBeAz]fgdba new:10
+35 ABCD[aEbcdFGDCeBfA]gdcba ABCD[aEbcdFZGDCeBfAz]gdcba new:11
+36 ABCD[abEcFdGBeA]fgba ABCD[ZabEcFdGzBeA]fgba new:18
+37 ABCD[abcEdFGCA]efgca ABCD[aZbcEdFGCAz]efgca new:14
+38 ABCD[abEcFdGA]efga ABCD[ZabEcFdGzA]efga new:18
+39 ABCD[aEbcdFGBeA]fgba ABCD[ZaEbcdFGzBeA]fgba new:10
+40 ABCD[abcEdFGA]efga ABCD[ZabcEdFGzA]efga new:14
+41 ABCD[abcdEFGCA]efgca ABCD[aZbcdEFGCAz]efgca new:11
+42 ABCD[abcdEFGCDeAfB]gcdab ABCD[abcdEFZGCDeAfBz]gcdab new:13
+43 ABCD[abEcFdGCA]efgca ABCD[aZbEcFdGCAz]efgca new:18
+44 ABCD[aEbcFdGBeDA]fgbda ABCD[aEbZcFdGBeDAz]fgbda new:18
+45 ABCD[abcdEFGDA]efgda ABCD[aZbcdEFGDAz]efgda new:11
+46 ABCD[abEcFdGDA]efgda ABCD[aZbEcFdGDAz]efgda new:18
+47 ABCD[abEcdFGeDCAfB]gdcab ABCD[abEcdFZGeDCAfBz]gdcab new:9
+48 ABCD[aEbFcdGCeBAf]gcba ABCD[aEbFcZdGCeBAfz]gcba new:18
+49 ABCD[aEbFcdGCAeBf]gcab ABCD[aEbFcZdGCAeBfz]gcab new:18
+50 ABCD[aEbcdFGBDeA]fgbda ABCD[aEbZcdFGBDeAz]fgbda new:10
+51 ABCD[aEbcFdGBeCfA]gbca ABCD[ZaEbcFdGzBeCfA]gbca new:18
+52 ABC[DaEbFcdeCGBfA]cgba ABC[ZDaEbFczdeCGBfA]cgba G:19 new:11
+53 ABCD[abcEdFBA]efba ABCD[ZabcEdFBzA]efba new:33
+54 ABCD[abEcFdACDeBf]acdb ABCD[abEcFdZACDeBfz]acdb new:38
+55 ABCD[abEcFdCABefD]cabd ABCD[abEcFdZCABefDz]cabd new:43
+56 ABC[DaEbFcdCeBGfA]cbga ABC[ZDaEbFczdCeBGfA]cbga G:23 new:14
+57 ABCD[abcEdFACB]efacb ABCD[abZcEdFACBz]efacb new:38
+58 ABC[DEabFcdeCAGfB]cagb ABC[ZDEabFczdeCAGfB]cagb G:50 new:11
+59 ABCD[aEbcdFBAeDC]fbadc ABCD[aEbcZdFBAeDCz]fbadc new:33
+60 ABCD[aEbFcdDCeBfA]dcba ABCD[ZaEbFcdzDCeBfA]dcba new:26
+61 ABCD[abEcdFAeCB]facb ABCD[ZabEcdFzAeCB]facb new:36
+62 ABC[DEaFbcdCeBfAG]cbag ABC[ZDEaFbczdCeBfAG]cbag G:38 new:12
+63 ABC[DaEbFcdeCBGfA]cbga ABC[ZDaEbFczdeCBGfA]cbga G:21 new:11
+64 ABC[DEabFcdeABGfC]abgc ABC[ZDEabFczdeABGfC]abgc G:31 new:11
+65 ABCD[aEbcdFDeABC]fdabc ABCD[aEbcZdFDeABCz]fdabc new:29
+66 ABC[DEaFbcdBeCfAG]bcag ABC[ZDEaFbczdBeCfAG]bcag G:38 new:12
+67 ABC[DaEbcFdAGeCfB]agcb ABC[ZDaEbcFzdAGeCfB]agcb G:48 new:10
+68 ABCD[aEbFcdADeBfC]adbc ABCD[ZaEbFcdzADeBfC]adbc new:49
+69 ABCD[aEbcdFACeB]facb ABCD[ZaEbcdFzACeB]facb new:33
+70 ABC[DabEcFdAGBeCf]agbc ABC[ZDabEcFzdAGBeCf]agbc G:49 new:10
+71 ABCD[aEbcFdBAeDCf]badc ABCD[aEbcFdZBAeDCfz]badc new:33
+72 ABCD[aEbcdFDBeCfA]dbca ABCD[aEbcdFZDBeCfAz]dbca new:24
+73 ABCD[abEcFdDABeCf]dabc ABCD[abEcFdZDABeCfz]dabc new:46
+74 ABCD[aEbFcdCDeBfA]cdba ABCD[ZaEbFcdzCDeBfA]cdba new:25
+75 ABCD[aEbcdFBDeCfA]bdca ABCD[aEbcdFZBDeCfAz]bdca new:21
+76 ABCD[aEbcdFCDeBfA]cdba ABCD[aEbcdFZCDeBfAz]cdba new:19
+77 ABCD[abEcdFACBe]facb ABCD[abEcZdFACBez]facb new:38
+78 ABC[DaEbcFdCeAGfB]cagb ABC[ZDaEbcFzdCeAGfB]cagb G:44 new:14
+79 ABC[DaEbFcdeGCBfA]gcba ABC[ZDaEbFczdeGCBfA]gcba G:35 new:11
+80 ABCD[abcdEFDAB]efdab ABCD[aZbcdEFDAzB]efdab new:28
+81 ABCD[aEbcFdADeCfB]adcb ABCD[ZaEbcFdzADeCfB]adcb new:48
+82 ABCD[abEcFdDBeACf]dbac ABCD[abEcFdZDBeACfz]dbac new:34
+83 ABC[DEabFcdeBAGfC]bagc ABC[ZDEabFczdeBAGfC]bagc G:31 new:11
+84 ABCD[abEcdFACeB]facb ABCD[abEcZdFACeBz]facb new:38
+85 ABCD[aEbcdFBDeAC]fbdac ABCD[aEbcdZFBDeACz]fbdac new:50
+86 ABCD[abEcdFACDeB]facdb ABCD[abEcZdFACDeBz]facdb new:38
+87 ABC[DaEbFcdCGeBfA]cgba ABC[ZDaEbFczdCGeBfA]cgba G:25 new:10
+88 ABCD[abEcFdADBeCf]adbc ABCD[ZabEcFdzADBeCf]adbc new:49
+89 ABCD[abcEdFAB]efab ABCD[ZabcEdFzAB]efab new:38
+90 ABCD[abEcdFADeCB]fadcb ABCD[abEcZdFADeCBz]fadcb new:38
+91 ABCD[aEbcFdBDeCfA]bdca ABCD[aEbcFdZBDeCfAz]bdca new:23
+92 ABC[DaEbFcdeGBCfA]gbca ABC[ZDaEbFczdeGBCfA]gbca G:24 new:11
+93 ABCD[abcEdFADB]efadb ABCD[abZcEdFADBz]efadb new:38
+94 ABCD[abEcFdABDeCf]abdc ABCD[abEcFdZABDeCfz]abdc new:38
+95 ABCD[abEcFdDACeBf]dacb ABCD[abEcFdZDACeBfz]dacb new:46
+96 ABCD[aEbcdFDCeBfA]dcba ABCD[ZaEbcdFzDCeBfA]dcba new:30
+97 ABCD[abEcdFeDCAfB]dcab ABCD[abEcdFZeDCAfBz]dcab new:47
+98 ABCD[abEcFdADCeBf]adcb ABCD[abEcFdZADCeBfz]adcb new:38
+99 ABC[DEaFbcdeBCfAG]bcag ABC[ZDEaFbczdeBCfAG]bcag G:32 new:9
+100 ABC[DEaFbcdCeAfBG]cabg ABC[ZDEaFbczdCeAfBG]cabg G:38 new:12
+101 ABC[DEaFbcdeAfCBG]acbg ABC[ZDEaFbczdeAfCBG]acbg G:40 new:15
+102 ABCD[aEbcFdBeDAfC]bdac ABCD[aEbcFdZBeDAfCz]bdac new:44
+103 ABC[DEabFcdeCBfAG]cbag ABC[ZDEabFczdeCBfAG]cbag G:32 new:9
+104 ABCD[aEbcFdDBeCfA]dbca ABCD[aEbcFdZDBeCfAz]dbca new:22
+105 ABC[DEaFbcdeCfABG]cabg ABC[ZDEaFbczdeCfABG]cabg G:40 new:15
+106 ABCD[abcdEFAB]efab ABCD[ZabcdEFzAB]efab new:32
+107 ABC[DaEbFcdAGeBfC]agbc ABC[ZDaEbFczdAGeBfC]agbc G:49 new:10
+108 ABC[DEaFbcdeACfBG]acbg ABC[ZDEaFbczdeACfBG]acbg G:32 new:9
+109 ABCD[aEbcdFCAeB]fcab ABCD[ZaEbcdFCzAeB]fcab new:49
+110 AB[CDaEbcdAFeBG]afbg AB[ZCDaEbzcdAFeBG]afbg F:108 G:32 new:9
+111 ABC[aDbEcAFdBeC]afbc ABC[ZaDbEczAFdBeC]afbc F:68 new:107
+112 AB[CaDbEcdFBGeA]fbga AB[ZCaDbEzcdFBGeA]fbga F:63 G:92 new:11
+113 AB[CaDbEcFGdBeA]fgba AB[ZCaDbEzcFGdBeA]fgba F:87 G:27 new:10
+114 ABCD[abcEdDABeC]dabc ABCD[ZabcEdzDABeC]dabc new:65
+115 AB[CDaEbcdFeABG]fabg AB[ZCDaEbzcdFeABG]fabg F:105 G:40 new:15
+116 ABC[abDcEFBdACe]fbac ABC[ZabDcEzFBdACe]fbac F:82 new:36
+117 ABC[abDcEFACdBe]facb ABC[ZabDcEzFACdBe]facb F:95 new:38
+118 ABC[aDbEcFCdBeA]fcba ABC[ZaDbEczFCdBeA]fcba F:60 new:27
+119 ABC[DaEbcdCeABF]cabf ABC[ZDaEbczdCeABF]cabf F:93 new:105
+120 ABCD[abcEdADBeC]adbc ABCD[abcEdZADBeCz]adbc new:93
+121 ABC[aDbEcFdBCeA]fbca ABC[ZaDbEczFdBCeA]fbca F:104 new:51
+122 AB[CaDbEcFdBGeA]fbga AB[ZCaDbEzcFdBGeA]fbga F:56 G:51 new:14
+123 ABC[aDbcEAFdCeB]afcb ABC[ZaDbcEzAFdCeB]afcb F:81 new:67
+124 ABC[aDbEcdCFBeA]cfba ABC[ZaDbEczdCFBeA]cfba F:76 new:52
+125 ABCD[abEcdCADeB]cadb ABCD[ZabEcdzCADeB]cadb new:85
+126 ABC[DabEcdBAFeC]bafc ABC[ZDabEczdBAFeC]bafc F:59 new:83
+127 ABCD[abEcdADeCB]adcb ABCD[abEcdZADeCBz]adcb new:90
+128 ABC[aDbEcdCBFeA]cbfa ABC[ZaDbEczdCBFeA]cbfa F:75 new:63
+129 ABC[DaEbcdBCeAF]bcaf ABC[ZDaEbczdBCeAF]bcaf F:86 new:99
+130 ABC[DaEbcdAFeBC]afbc ABC[DaEbZcdAFeBzC]afbc new:107
+131 AB[CaDbEcdFGBeA]fgba AB[ZCaDbEzcdFGBeA]fgba F:52 G:79 new:11
+132 ABCD[abcEdFBCAeDf]bcad ABCD[aZbcEdFzBCAeDf]bcad A:94 new:20
+133 ABC[DaEbcBdCeAF]bcaf ABC[ZDaEbczBdCeAF]bcaf F:54 new:66
+134 ABC[DabEcdABFeC]abfc ABC[ZDabEczdABFeC]abfc F:69 new:64
+135 ABC[aDbEcdFBCeA]fbca ABC[ZaDbEczdFBCeA]fbca F:72 new:92
+136 ABCD[abEcdACDeB]acdb ABCD[abEcdZACDeBz]acdb new:86
+137 ABC[DaEbcCdBeAF]cbaf ABC[ZDaEbczCdBeAF]cbaf F:98 new:62
+138 AB[CDaEbcFdAeBG]fabg AB[ZCDaEbzcFdAeBG]fabg F:100 G:38 new:12
+139 ABC[DaEbcdACeBF]acbf ABC[ZDaEbczdACeBF]acbf F:77 new:108
+140 AB[CDabEcdFAGeB]fagb AB[ZCDabEzcdFAGeB]fagb F:58 G:39 new:11
+141 ABCD[abEcdBADeC]badc ABCD[ZabEcdBzADeC]badc new:71
+142 ABC[abDcEAFBdCe]afbc ABC[ZabDcEzAFBdCe]afbc F:88 new:70
+143 ABCD[abcdECAB]ecab ABCD[aZbcdECAzB]ecab new:109
+144 ABC[aDbEcdFCBeA]fcba ABC[ZaDbEczdFCBeA]fcba F:96 new:79
+145 AB[CDaEbcFdBeAG]fbag AB[ZCDaEbzcFdBeAG]fbag F:62 G:38 new:12
+146 ABC[DabEcdCAFeB]cafb ABC[ZDabEczdCAFeB]cafb F:85 new:58
+147 ABC[DaEbcCdAeBF]cabf ABC[ZDaEbczCdAeBF]cabf F:88 new:100
+148 ABC[DabEcdCBeAF]cbaf ABC[ZDabEczdCBeAF]cbaf F:90 new:103
+149 ABCD[abcEdACBeD]acbd ABCD[abcEdZACBeDz]acbd new:57
+150 ABC[aDbEcCdBFeA]cbfa ABC[ZaDbEczCdBFeA]cbfa F:91 new:56
+151 AB[CDaEbcdAeFBG]afbg AB[ZCDaEbzcdAeFBG]afbg F:101 G:40 new:15
+152 ABC[DaEbcdAeCBF]acbf ABC[ZDaEbczdAeCBF]acbf F:57 new:101
+153 ABCD[abEcdABDeC]abdc ABCD[abEcZdABDeCz]abdc new:94
+154 ABCD[abEcdACBeD]acbd ABCD[abEcdZACBeDz]acbd new:77
+155 ABC[aDbEcCFdBeA]cfba ABC[ZaDbEczCFdBeA]cfba F:74 new:87
+156 ABC[aDbcECdAFeB]cafb ABC[ZaDbcEzCdAFeB]cafb F:102 new:78
+157 ABC[aDEbcAdFeBC]afbc ABC[ZaDEbczAdFeBC]afbc F:55 new:38
+158 ABC[DaEbcFdAeBC]fabc ABC[ZDaEbczFdAeBC]fabc F:73 new:38
+159 AB[CDabEcdFBeAG]fbag AB[ZCDabEzcdFBeAG]fbag F:103 G:32 new:9
+160 ABC[aDbcCdABE]cabe ABC[ZaDbczCdABE]cabe E:120 new:119
+161 AB[aCbDcEBFdA]ebfa AB[ZaCbDzcEBFdA]ebfa E:128 F:135 new:112
+162 AB[CaDbcAdEBF]aebf AB[ZCaDbzcAdEBF]aebf E:152 F:89 new:151
+163 ABCD[abcdCABED]cabed ABCD[abcdZCABEDz]cabed new:143
+164 ABC[aDbcBCdAE]bcae ABC[ZaDbczBCdAE]bcae E:136 new:129
+165 ABC[aDbcEdABC]eabc ABC[ZaDbczEdABC]eabc E:114 new:89
+166 AB[CDaEbcdAeBF]abf AB[CDaEbcZdAeBFz]abf C:147 new:138
+167 ABC[abDcCBdAE]cbae ABC[ZabDczCBdAE]cbae E:127 new:148
+168 ABC[DaEbcdAeCFB]acfb ABC[ZDaEbczdAeCFB]acfb F:132 new:37
+169 ABC[abDcCAEdB]caeb ABC[ZabDczCAEdB]caeb E:125 new:146
+170 ABC[abDcEACdB]eacb ABC[abDcZEACdBz]eacb new:117
+171 AB[aCbDEcBFdA]ebfa AB[ZaCbDzEcBFdA]ebfa E:150 F:121 new:122
+172 AB[CaDbcAEdBF]aebf AB[ZCaDbzcAEdBF]aebf E:139 F:130 new:110
+173 AB[CabDcEBdAF]ebaf AB[ZCabDzcEBdAF]ebaf E:148 F:61 new:159
+174 ABC[abDcABEdC]abec ABC[ZabDczABEdC]abec E:153 new:134
+175 AB[aCbDcEFBdA]efba AB[ZaCbDzcEFBdA]efba E:124 F:144 new:131
+176 AB[CaDbEcAdBF]eabf AB[ZCaDbzEcAdBF]eabf E:147 F:158 new:138
+177 AB[aCbDEFcBdA]efba AB[ZaCbDzEFcBdA]efba E:155 F:118 new:113
+178 ABC[abDcBAEdC]baec ABC[ZabDczBAEdC]baec E:141 new:126
+179 ABC[aDbcAdEBC]aebc ABC[aDZbcAdEzBC]aebc new:157
+180 ABC[abcDAECdB]aecb ABC[aZbcDAEzCdB]aecb new:123
+181 ABC[aDbcAEdBC]aebc ABC[aDbZcAEdBzC]aebc new:111
+182 AB[CDaEbcdBeAF]baf AB[CDaEbcZdBeAFz]baf C:137 new:145
+183 ABC[aDbcAdCBE]acbe ABC[ZaDbczAdCBE]acbe E:149 new:152
+184 ABCD[abcdEABFDe]abfd ABCD[abcdEZABFDez]abfd C:143 new:106
+185 ABC[aDbcACdBE]acbe ABC[ZaDbczACdBE]acbe E:154 new:139
+186 ABC[aDbcEAdBC]eabc ABC[ZaDbcEzAdBC]eabc new:158
+187 AB[CaDbcEdABF]eabf AB[ZCaDbzcEdABF]eabf E:119 F:89 new:115
+188 ABC[DaEbcdCeAFB]cafb ABC[DaEbcZdCeAFzB]cafb B:133 new:78
+189 AB[CabDcEAFdB]eafb AB[ZCabDzcEAFdB]eafb E:146 F:84 new:140
+190 ABC[abDcEBdAC]ebac ABC[abDcZEBdACz]ebac new:116
+191 ABC[abcDAEBCd]aebc ABC[abZcDAEBzCd]aebc new:142
+192 ABCD[abcdEDCeAB]dcab ABCD[aZbcdEzDCeAB]dcab A:183 new:97
+193 AB[aCbADcBE]adbe AB[ZaCbzADcBE]adbe D:185 E:181 new:172
+194 ABC[abcBADC]badc ABC[abZcBADzC]badc new:178
+195 ABCD[abcdABED]abed ABCD[abcdZABEDz]abed C:163 new:184
+196 AB[aCbDcBEdA]bea AB[aCbDZcBEdAz]bea new:171
+197 AB[CaDbcBdAE]bae AB[ZCaDbzcBdAE]bae E:170 new:182
+198 ABC[aDbcAdECB]aecb ABC[ZaDbczAdECB]aecb E:178 new:53
+199 AB[aCbDEcBdA]eba AB[aCbDZEcBdAz]eba new:177
+200 AB[CaDbcEdAFB]eafb AB[ZCaDbzcEdAFB]eafb E:188 F:53 new:40
+201 A[BCaDbcAdEFG]aefg A[ZBCaDzbcAdEFG]aefg E:166 F:151 G:40 new:15
+202 ABC[aDbcAdCEB]aceb ABC[ZaDbczAdCEB]aceb E:174 new:168
+203 ABC[aDbcCdAEB]caeb ABC[aDbcZCdAEzB]caeb B:164 new:156
+204 AB[aCbAcDBE]adbe AB[ZaCbzAcDBE]adbe D:183 E:179 new:162
+205 AB[CaDbcAdBE]abe AB[CaDbZcAdBEz]abe new:176
+206 AB[CaDbcAdEFB]aefb AB[ZCaDbzcAdEFB]aefb E:168 F:53 new:40
+207 AB[aCbDcABE]dabe AB[ZaCbzDcABE]dabe D:160 E:165 new:187
+208 ABC[aDbcEdACB]eacb ABC[ZaDbczEdACB]eacb E:169 new:53
+209 ABC[abDcACdB]acb ABC[abDcZACdBz]acb new:170
+210 AB[abCDAEcB]daeb AB[ZabCzDAEcB]daeb D:169 E:170 new:189
+211 AB[abCDBcAE]dbae AB[ZabCzDBcAE]dbae D:167 E:190 new:173
+212 ABC[abcADBC]adbc ABC[abcZADBCz]adbc new:191
+213 ABCD[abcdEFCDeAB]fcdab ABCD[abcdEZFCDeAzB]fcdab B:191 new:42
+214 ABC[abDcABdC]abc ABC[ZabDczABdC]abc new:186
+215 A[BCaDbcEdAFG]eafg A[ZBCaDzbcEdAFG]eafg E:182 F:115 G:40 new:15
+216 AB[aCbDcAEB]daeb AB[ZaCbzDcAEB]daeb D:203 E:208 new:200
+217 AB[aCbAcBD]abd AB[ZaCbzAcBD]abd D:214 new:205
+218 ABCD[abcdECDAB]ecdab ABCD[abcdZECDzAB]ecdab A:195 B:212 new:213
+219 A[BaCbDcAEF]daef A[ZBaCzbDcAEF]daef D:197 E:187 F:200 new:215
+220 AB[aCbAcDEB]adeb AB[ZaCbzAcDEB]adeb D:202 E:198 new:206
+221 ABC[abcADCB]adcb ABC[abcZADCzB]adcb B:194 new:180
+222 AB[abCBcAD]bad AB[abCZBcADz]bad new:211
+223 AB[aCbBcAD]bad AB[ZaCbzBcAD]bad D:209 new:197
+224 A[BaCbAcDEF]adef A[ZBaCzbAcDEF]adef D:205 E:162 F:206 new:201
+225 AB[aCbcDBEA]dbea AB[aCbZcDBEzA]dbea A:204 new:161
+226 AB[abCADcB]adb AB[abCZADcBz]adb new:210
+227 A[aBAbCDE]acde A[ZaBzAbCDE]acde C:217 D:204 E:220 new:224
+228 A[aBCbADE]cade A[ZaBzCbADE]cade C:223 D:207 E:216 new:219
+229 AB[aCbcDEBA]deba AB[aCbZcDEBzA]deba A:220 new:175
+230 ABC[DabcdCEAB]ceab ABC[ZDabczdCEAB]ceab E:218 new:80
+231 AB[aCbcBDA]bda AB[aCbZcBDzA]bda A:217 new:196
+232 AB[aCbcADCaB]dcb AB[aCbZcADzCaB]dcb B:223 new:199
+233 ABC[abcBCD]bcd ABC[abZcBzCD]bcd A:217 D:217 new:217
+234 AB[aCbBcAbCDa]cd AB[aCbBcAZbCDaz]cd new:223
+235 AB[CabcBAC]bac AB[ZCabzcBAC]bac new:221
+236 A[aBbACD]acd A[aBZbACDz]acd new:228
+237 AB[CabcDEAB]deab AB[ZCabzcDEAB]deab D:230 E:143 new:106
+238 ABC[abcCDAB]cdab ABC[ZabczCDAB]cdab D:233 new:230
+239 A[BaCbcBCA]bca A[ZBaCzbcBCA]bca new:233
+240 A[aBAbCDBa]cdb A[aBAbZCDBaz]cdb new:227
+241 A[aBCbADBca]db A[aBCbAZDBcaz]db new:228
+242 AB[aCbBcbCDBA]cdba AB[aCbBcZbCDzBA]cdba A:234 new:193
+243 ABCD[abcdDCAB]dcab ABCD[abcdZDCzAB]dcab A:194 B:235 new:192
+244 A[aBAbCDBEa]cdbe A[aBAbZCDBEaz]cdbe new:227
+245 A[aBCbADBEca]dbe A[aBCbAZDBEcaz]dbe new:228
+246 AB[aCbcCDBA]cdba AB[aCbZczCDBA]cdba A:231 B:242 D:239 new:231
+247 A[aBCbABca]b A[aBCbAZBcaz]b new:241
+248 ABC[abcDCAB]dcab ABC[ZabczDCAB]dcab D:243 new:143
+249 A[aBAbCBa]cb A[aBAbZCBaz]cb new:240
+250 A[aBAbCBDa]cbd A[aBAbZCBDaz]cbd new:244
+251 A[aBCbABDca]bd A[aBCbAZBDcaz]bd new:245
+252 A[aBAbBCa]bc A[aBAbZBCaz]bc new:250
+253 AB[abBACb]ac AB[abZBzACb]ac A:252 C:249 new:222
+254 AB[abACBa]cb AB[abZACzBa]cb B:253 new:226
+255 AB[abCDAB]cdab AB[ZabzCDAB]cdab C:238 D:248 new:237
+256 A[aBCbADca]d A[aBCbAZDcaz]d B:251 new:228
+257 A[aBAbCDac]d A[aBAbCZDacz]d B:250 new:227
+258 AB[aCbcDCBA]dcba AB[aCbcZDCzBA]dcba A:232 B:254 new:211
+259 ABC[abcACD]acd ABC[aZbczACD]acd A:253 D:226 new:226
+260 AB[abCDBA]cdba AB[aZbzCDBA]cdba A:255 C:246 D:258 new:229
+261 AB[abCAB]cab AB[abZCABz]cab new:255
+262 A[aABCab]c A[aZAzBCab]c B:252 C:249 new:257
+263 AB[abACB]acb AB[abZACzB]acb B:253 new:226
+264 [ABabB]b [ZABzabB]b new:262
+265 AB[abAB]ab AB[ZabzAB]ab new:261
+266 [AaA]a [ZAzaA]a new:264
+267 A[aABa]b A[aAZBaz]b new:262
+268 AB[abCBA]cba AB[abZCBAz]cba new:260
+269 AB[abBCA]bca AB[aZbzBCA]bca A:263 C:265 new:231
+270 ABC[DabcdEFDGA]efdga ABC[ZDabczdEFDGA]efdga E:259 F:261 G:260 new:16
+271 AB[abBA]ba AB[ZabzBA]ba new:268
+272 AB[CabcDECFA]decfa AB[ZCabzcDECFA]decfa D:259 E:261 F:260 new:270
+273 AB[abCADB]cadb AB[abZCADzB]cadb B:269 new:210
+274 AB[abCBDA]cbda AB[aZbzCBDA]cbda A:273 C:267 D:261 new:225
+275 A[aBACba]c A[aZBzACba]c A:267 C:247 new:256
+276 ABC[abcCDE]cde ABC[abcZzCDE]cde A:236 B:236 C:266 D:236 E:236 new:236
+277 ABCD[abcdEDFGA]edfga ABCD[ZabcdzEDFGA]edfga E:271 F:261 G:273 new:17
+278 ABC[abcDEFCA]defca ABC[ZabczDEFCA]defca D:276 E:274 F:260 new:41
+279 A[BabCDBEA]cdbea A[ZBazbCDBEA]cdbea C:259 D:261 E:260 new:272
+280 AB[CabcDCEFA]dcefa AB[ZCabzcDCEFA]dcefa D:233 E:268 F:274 new:277
+281 ABC[abcDEFGA]defga ABC[ZabczDEFGA]defga D:276 E:277 F:270 G:45 new:13
+282 A[BabCDEBA]cdeba A[ZBazbCDEBA]cdeba C:275 D:273 E:255 new:278
+283 AB[abCDEFA]cdefa AB[ZabzCDEFA]cdefa C:276 D:280 E:272 F:278 new:281
+284 A[BabCBDEA]cbdea A[ZBazbCBDEA]cbdea C:233 D:268 E:274 new:280
+285 A[aBCDEA]bcdea A[ZazBCDEA]bcdea B:267 C:284 D:279 E:282 new:283
+286 A[aBCDA]bcda A[aZBCDAz]bcda new:285
+287 A[aBCA]bca A[aZBCAz]bca new:286
+288 A[aBA]ba A[aZBAz]ba new:287
+289 ABC[abcDEFGd]efg ABC[ZabczDEFGd]efg D:276 E:288 F:287 G:286 new:13
+290 ABC[abcDEF]def ABC[abcZDEFz]def A:287 B:288 C:276 new:289
+291 A[aA]a A[ZazA]a new:288
+292 [ABabCDE]cde [ABZabzCDE]cde C:262 D:288 E:287 new:290
+293 [AaBCDE]bcde [AZazBCDE]bcde B:264 C:288 D:287 E:286 new:292
+294 [ABCD]abcd [ZzABCD]abcd A:266 B:288 C:287 D:286 new:293
+295 [ABC]abc [ZABCz]abc new:294
+296 [AB]ab [ZABz]ab new:295
+297 [A]a [ZAz]a new:296
+298 [] [Zz] new:297
