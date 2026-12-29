@@ -28,8 +28,8 @@ known wins on boards of up to 15 intervals, spreads what it finds backwards, and
     mkdir -p /tmp/$USER-c12
     nice -n 19 ./climb 5 9 12 $(nproc) rounds=8 2>&1 | tee -a /tmp/$USER-c12/c12.log
 
-- Memory: 1.7 GiB plus 16 MiB per thread. It writes nothing but the log, and it cannot resume.
-- Time: a rough guess of 2 to 4 hours on 72 threads. It has only been run on 2 and 4 threads.
+- Memory: 1.7 GiB plus 1 GiB for the table of searched positions, which all threads share. It writes nothing but the log, and it cannot resume.
+- Time: a rough guess of 2 to 4 hours on 72 threads. The shared table was tested with 72 threads on 4 cores only.
 - After every round it prints the won positions by number of intervals. Complete boards, for comparison:
 
 | Board | 4 | 5 | 6 | 7 | 8 | 9 |

@@ -6,13 +6,13 @@
 //   3. Mark what was found, spread the new wins backwards over the stored board, and repeat.
 // Every position it marks is a real win for Builder on some board. It can never prove a loss.
 //
-//   usage: climb <omega> <C> <N> <threads> [top=15] [roots=5-8] [nodes=50] [rounds=20] [lg=20] [dump=FILE]
+//   usage: climb <omega> <C> <N> <threads> [top=15] [roots=5-8] [nodes=50] [rounds=20] [lg=26] [dump=FILE]
 //     N       board that is stored completely, one bit per position
 //     top     largest board of the forward search, at most 15
 //     roots   numbers of intervals of the positions to search from
 //     nodes   node limit for the largest roots; 8 times more for each interval less. It doubles
 //             after a round with fewer than 2% new wins among positions with at most 7 intervals
-//     lg      each thread keeps a table of 2^lg searched positions, 16 bytes each
+//     lg      the threads share a table of 2^lg searched positions, 16 bytes each
 //     dump    write all wins with at most 9 intervals to this file after every round
 #include <algorithm>
 #include <atomic>
@@ -411,14 +411,24 @@ static bool windows(const State& t) {
     }
 }
 static constexpr uint32_t INF = 1u << 30;
-struct Entry { u64 key = ~0ull; uint32_t pn = 1, dn = 1; };
+// One table of searched positions for all threads. An entry is two words, and the first one is the
+// key xor the second one, so an entry that two threads wrote at once is not recognised and is ignored.
+struct Entry { uint32_t pn = 1, dn = 1; };
+struct Table {
+    struct Slot { std::atomic<u64> check{~0ull}, value{0}; };
+    std::vector<Slot> slot; u64 mask;
+    explicit Table(int lg) : slot(1ull << lg), mask((1ull << lg) - 1) {}
+    Slot& at(u64 k) { u64 h = k * 0x9E3779B97F4A7C15ull; return slot[(h ^ h >> 31) & mask]; }
+    Entry get(u64 k) { Slot& s = at(k); u64 v = s.value.load(std::memory_order_relaxed), c = s.check.load(std::memory_order_relaxed); return (c ^ v) == k ? Entry{(uint32_t)(v >> 32), (uint32_t)v} : Entry{}; }
+    void put(u64 k, uint32_t pn, uint32_t dn) { Slot& s = at(k); u64 v = (u64)pn << 32 | dn; s.value.store(v, std::memory_order_relaxed); s.check.store(k ^ v, std::memory_order_relaxed); }
+    void clear(u64 a, u64 b) { for (u64 x = a; x < b; x++) { slot[x].value.store(0, std::memory_order_relaxed); slot[x].check.store(~0ull, std::memory_order_relaxed); } }
+};
 struct Search {
-    std::vector<Entry> tab; u64 mask; long nodes = 0, budget = 0; List* out = nullptr;
-    explicit Search(int lg) : tab(1ull << lg), mask((1ull << lg) - 1) {}
+    Table& table; long nodes = 0, budget = 0; List* out = nullptr;
+    explicit Search(Table& t) : table(t) {}
     static u64 key_of(const State& t) { u64 a = rank_of(t); return t.f == t.b ? std::min(a, rank_of(mirror(t))) : a; }
-    Entry& slot(u64 k) { u64 h = k * 0x9E3779B97F4A7C15ull; return tab[(h ^ h >> 31) & mask]; }
-    Entry get(u64 k) { Entry& e = slot(k); return e.key == k ? e : Entry{k, 1, 1}; }
-    void put(u64 k, uint32_t pn, uint32_t dn) { slot(k) = {k, pn, dn}; }
+    Entry get(u64 k) { return table.get(k); }
+    void put(u64 k, uint32_t pn, uint32_t dn) { table.put(k, pn, dn); }
     struct Kid { u64 key; uint8_t move, col; };
     struct Move { uint8_t i, j, rank; int from, to; };
     // Works on s until its proof number reaches tp or its disproof number reaches td.
@@ -486,9 +496,9 @@ static void close_up(std::vector<List>& lists) {       // propagate new wins on 
     for (auto& t : pool) t.join();
 }
 int main(int argc, char** argv) {
-    if (argc < 5) { fprintf(stderr, "usage: climb <omega> <C> <N> <threads> [top=15] [roots=5-8] [nodes=50] [rounds=20] [lg=20] [dump=FILE]\n"); return 2; }
+    if (argc < 5) { fprintf(stderr, "usage: climb <omega> <C> <N> <threads> [top=15] [roots=5-8] [nodes=50] [rounds=20] [lg=26] [dump=FILE]\n"); return 2; }
     OMEGA = atoi(argv[1]); K = atoi(argv[2]) - 1; N = atoi(argv[3]); THREADS = atoi(argv[4]); PEAKS = MAXN;
-    int lo = 5, up = 8, rounds = 20, lg = 20; long nodes = 50; std::string dump;
+    int lo = 5, up = 8, rounds = 20, lg = 26; long nodes = 50; std::string dump;
     for (int i = 5; i < argc; i++) {
         std::string a = argv[i]; int at = (int)a.find('=') + 1;
         if (a.rfind("top=", 0) == 0) TOP = atoi(argv[i] + at);
@@ -499,11 +509,11 @@ int main(int argc, char** argv) {
         else if (a.rfind("dump=", 0) == 0) dump = a.substr(at);
         else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
     }
-    if (OMEGA < 2 || OMEGA > 7 || K < 1 || K > 14 || N < 2 || N > 14 || THREADS < 1 || TOP < N || TOP > 15 || lo < 0 || lo > up || nodes < 1 || lg < 1 || lg > 28) { fprintf(stderr, "out of range\n"); return 2; }
+    if (OMEGA < 2 || OMEGA > 7 || K < 1 || K > 14 || N < 2 || N > 14 || THREADS < 1 || TOP < N || TOP > 15 || lo < 0 || lo > up || nodes < 1 || lg < 1 || lg > 34) { fprintf(stderr, "out of range\n"); return 2; }
     up = std::min(up, N - 1); lo = std::min(lo, up);
     auto t0 = std::chrono::steady_clock::now(); auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     build_tables(); u64 total = base_[N]; none_ = ~0ull;
-    printf("omega=%d C=%d, stored board %d, search up to board %d: %.1f GB for the board, %.1f GB for the tables\n", OMEGA, K + 1, N, TOP, total / 8e9, THREADS * 16.0 * (1ull << lg) / 1e9); fflush(stdout);
+    printf("omega=%d C=%d, stored board %d, search up to board %d: %.1f GB for the board, %.1f GB for the table\n", OMEGA, K + 1, N, TOP, total / 8e9, 16.0 * (1ull << lg) / 1e9); fflush(stdout);
     bits = bit_array(total);
     for (int n = K; n < N; n++) arrangements(n, 0, 0, 0, 0, words);
     std::reverse(words.begin(), words.end());
@@ -524,13 +534,13 @@ int main(int argc, char** argv) {
         return small;
     };
     u64 before = report();
-    std::vector<Search> search; for (int t = 0; t < THREADS; t++) search.emplace_back(lg);
+    Table table(lg); std::vector<Search> search; for (int t = 0; t < THREADS; t++) search.emplace_back(table);
     for (int r = 1; r <= rounds && !start_won; r++) {
         long limit = nodes;
         for (int n = up; n >= lo && !start_won; n--, limit *= 8) {
+            parallel(table.slot.size(), 1 << 16, [&](u64 a, u64 b) { table.clear(a, b); });
             std::atomic<u64> next{base_[n]}, tried{0}, solved{0}; std::vector<std::thread> pool;
             for (int t = 0; t < THREADS; t++) pool.emplace_back([&, t] {
-                std::fill(search[t].tab.begin(), search[t].tab.end(), Entry());
                 for (u64 x; (x = next++) < base_[n + 1] && !start_won;) {
                     if (won(x)) continue;
                     State s = state_of(x); if (s.f == s.b && rank_of(mirror(s)) < x) continue;
