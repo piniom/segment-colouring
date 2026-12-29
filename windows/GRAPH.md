@@ -1,0 +1,79 @@
+# graph.cpp: the window solver on shared endings
+
+Same question, rules and answers as `tree.cpp` (see `TREE.md`), another engine. Written by Claude, 29 December 2026. **Not reviewed by a person.**
+
+Most smallest windows have equal endings: 156,602,306 windows (cliques of 6, 11 colours, 22 end points) have only about 580,000 different
+sets of endings. `graph.cpp` stores every set of endings once and works on these sets from start to end. It never writes a window down.
+
+```bash
+g++ -O2 -march=native -std=c++17 -pthread graph.cpp -o graph          # needs a processor with AVX-512
+./graph 6 11 4 ends=22 from=10                                        # cliques of 6, 11 colours, 4 threads, at most 22 end points
+./graph 8 13 4 ends=16 from=10 plan=8_13.plan                         # a win, and the windows it needs
+```
+
+## Times
+
+4 cores of a cloud machine with AVX-512, 15 GB. `tree.cpp` is the version of commit 8ac3849.
+
+| question | smallest windows | `tree.cpp` | `graph.cpp` | memory |
+|---|---|---|---|---|
+| 5 9 `ends=17` | 1,550,650 | 4.0 s | 7.0 s | 0.9 GB |
+| 7 12 `ends=17` | 4,515,755 | 7.8 s | 8.4 s | 1.5 GB |
+| 6 11 `ends=21` | 25,631,759 | 15 s | 3.5 s | 1.5 GB |
+| 6 11 `ends=22` | 156,602,306 | 100 s | 21 s | 2.9 GB (`tree.cpp` 4.3) |
+| 8 14 `ends=20` | 34,786,469 | not run | 3.8 s | 1.5 GB |
+| 8 14 `ends=21` | 234,587,794 | not run | 48 s | 5.1 GB |
+| 8 14 `ends=22` | 1,473,822,566 | not run | 12 min with `log=2` | 7.5 GB |
+
+It gains most where many windows share their endings (cliques of 6 and 8), and more with every end point. For cliques of 5 `tree.cpp` is
+faster at these sizes.
+
+## Options
+
+| option | meaning |
+|---|---|
+| `ends=M`, `board=N`, `size=A,B,S` | the limit, as in `tree.cpp` |
+| `from=S0` | first limit; the run goes up to the last one in steps of 1. Without it only the last one |
+| `most=N` | boards with at most N intervals after the insert |
+| `memo=B` | at most 2^B lines of 64 bytes for what is known already (25, that is 2 GB). Every round takes only what it needs. If it is too small, the answers stay right and the run gets slower |
+| `table=B` | 2^B entries of 8 bytes to find equal nodes (25). The run stops with "table of blocks full" if it is too small |
+| `mem=GB`, `free=GB`, `hours=H` | stops when the program takes more than that, when the machine has less than that left (0.5 GB), or after this time. With `save=` nothing is lost but the round it was in |
+| `save=FILE`, `resume=FILE` | everything, written every 15 minutes, at a stop and at the end; goes on from there. The limit `ends=` can be larger than before |
+| `keep=1` | keeps the windows of every round, `plan=` sets it. They go into the file of `save=` too |
+| `plan=FILE` | after a win: the windows that are needed, in the format of `plan.cpp` |
+| `list=FILE` | all smallest windows, in the file format of `win3.cpp` |
+| `log=0/1/2` | 2 = every round. Counting takes time in large runs |
+
+Exit code 0: finished, 3: stopped by a limit, 2: error.
+
+From a plan to a strategy file or a proof, with the programs of branch `claude/project-thread-13r1gc`:
+
+```bash
+./strategy 8_13.plan 8 13 4 8_13.strategy && ./check_strategy 8_13.strategy
+./write_proof 8_13.plan 8 13 4 8_13.proof && ./check_proof 8_13.proof
+```
+
+## How it works
+
+- **Nodes.** A node has 16 numbers of 4 bits, one per letter: a window is complete, no window goes on, or the least size that is still needed.
+  Its children lie side by side in a block. Every block exists once, so two sets are equal if and only if node and place are equal.
+- **Walk.** After the beginning of a board the only things that matter are the beginnings of stored windows that end here, each with the colours
+  of the insert it is good for, and a few numbers (open intervals, colours, size left). The set of all winning endings of this situation is
+  worked out once and remembered in `memo` under a hash of 128 bits. All children of a situation are made first and their memory is
+  fetched ahead, then they are looked up.
+- **Only half of the boards.** A board is looked at only if it has at most as many letters after the insert as before it. The other half are the
+  mirror images.
+- **Mirror images on the graph.** They are read from left to right, so the windows are read backwards from their ends. A situation is the set of
+  places in the graph where windows with this ending can be, each with the list that tells which closed colours are the same on both sides. There are
+  about as many situations as nodes, and it is 30 times faster than turning the windows one by one.
+- **Boards that contain a stored window** are not left out during the walk (more situations are equal that way) but afterwards, again on nodes.
+- **Threads.** All threads do the same walk, each in another order. A situation on which a thread works is marked, the others do something else first.
+
+## What was checked
+
+- The numbers of 11 known questions (4 7, 5 9, 6 10, 7 12; `ends=` and `board=`), with 1 to 4 threads, with g++ 13 and with g++ 15.2 `-O3 -march=skylake-avx512`.
+- 5 9 `ends=17`: the same 1,550,650 windows as `tree.cpp`, one by one, also after a stop and `resume=`.
+- 6 11 up to 22, 7 12 up to 17 and 8 14 up to 19: the same numbers of every length as `tree.cpp`. 8 14 from 20 on is known only from this program.
+- The wins 4 7 (`ends=9`), 6 10 (`ends=13`) and 8 13 (`ends=16`): `check_proof` and `check_strategy` accept what comes out of `plan=`.
+
+Limits: at most 28 letters in a window, cliques up to 10, 16 colours, 2^32 words of 8 bytes for the graph.
