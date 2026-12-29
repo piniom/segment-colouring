@@ -2,85 +2,37 @@
 
 Can Builder force `C` colours with cliques of at most `omega`? Written by Claude, 29 December 2026. **Not reviewed by a person.**
 
-## Result: cliques of 5, 9 colours
+## Results
 
-Builder forces 9 colours with cliques of 5 (found on 29 December 2026). First-Fit never needs more than 2 * 5 - 1 = 9, so 9 is
-the exact answer. The smallest board on which Builder wins has 14 intervals: 13 is a loss (full board, two different programs with the
-same counts), 14 is a win. On 4 cores:
+| cliques | colours that Builder forces | known before | most that is possible | intervals on the board | lines of the proof |
+|---|---|---|---|---|---|
+| 4 | 7 (exact) | 7 | 7 | 8 (the least) | 61 |
+| 5 | **9** (exact) | 8 | 9 | 14 (the least) | 568,815 |
+| 6 | **10** | 9 | 11 | 11 (the least) | 298 |
+| 7 | **12** | 11 | 13 | 17 | 963,788 |
+| 8 | **13** | 12 | 15 | 16 | 6,139 |
 
-```bash
-./tree 5 9 4 ends=20 from=8 most=14 order=o20.ord             # Builder WINS: 6 minutes and 2 GB
-./proof2 o20.ord 5_9.strategy 4                               # 3 minutes, 4 GB: about 7 million positions, at most 14 intervals
-strategy_check 5_9.strategy && python3 check_strategy.py 5_9.strategy
-```
+"Known before" is what the papers give: 3/2 of the clique size, rounded up, and 7 for cliques of 4. (10 colours with cliques of 6 were found two
+days earlier with an older program.) Where the table does not say "the least", fewer intervals may be enough. The proofs in the last column may use a
+few more intervals than the column before says, and shorter proofs may exist.
 
-Three strategy files were made this way. `check_strategy.py` accepts all three (5 minutes, 5 GB), and `cxx/strategy_check` accepts the
-first and the last (about 75 seconds; the second was not given to it):
+The searches are not needed to believe the wins. Every win comes as a file that a small separate program checks:
 
-- 6,872,327 positions, at most 14 intervals on the board (`most=14`),
-- 7,366,479 positions, at most 15 intervals (without `most=`),
-- 10,427,598 positions, at most 15 intervals and 189 inserts. This was the first one. It came from an older version of `tree.cpp`, which was killed
-  for lack of memory at 12.6 GB after 475 million windows. By then nearly everything was there: `pick` took the 865,014 windows with at most
-  14 end points from the order file, `win3 5 9 4 ends=14 load=... letters=20 order=...` got from them to the empty board in one second,
-  `join` put the two order files together, and `proof2` wrote the strategy (568,815 windows are needed).
+- **Strategy file**: a move for every position, in the format of `cxx/README.md`. Checked by `cxx/strategy_check` and by `check_strategy.cpp`, which
+  shares no code with it or with the solvers. Cliques of 5: 10,427,598 positions, or 6,872,327 with at most 14 intervals. Cliques of 7: 14,038,181.
+  Cliques of 8: 131,994. Both checkers accept all four files.
+- **Proof**: a list of windows (see "Idea"), each with Builder's insert and, for every colour that the Algorithm can give, the number of an earlier line. The
+  last line is the empty board. `check_proof.cpp` checks it: 6 seconds for cliques of 5, 10 seconds for cliques of 7.
 
-The numbers change a little from run to run, because the threads find windows in another order.
+The files for cliques of 4, 6 and 8 are in `proofs/`. The large ones are in the project files.
 
-What happens: with 18 free end points the smallest winning windows have 7 end points, with 19 they have 6: `[AaBbAa]`, three
-separate intervals coloured A, B, A. With 20 the window `[AaAa]` wins, two separate intervals of the same colour, and from then on
-nearly everything wins.
+### How to read a proof
 
-## Result: cliques of 8, 13 colours
-
-Builder forces 13 colours with cliques of 8 (found on 29 December 2026; 12 = 3/2 * 8 was the known bound, and board 13 is a loss).
-At most 16 intervals on the board and 166 inserts, 131,994 positions in the file. Accepted by `check_strategy.py` and by
-`cxx/strategy_check`. About 100 seconds on 4 cores:
-
-```bash
-./win3 8 13 4 ends=16 from=13 slots=25 words=25 order=o813.ord
-./proof o813.ord 8_13.strategy && python3 check_strategy.py 8_13.strategy
-```
-
-## Result: cliques of 7, 12 colours
-
-Builder forces 12 colours with cliques of 7 (found on 29 December 2026; 11 was the known bound, 13 is the most that is possible). With 19 free end
-points he loses, with 20 he wins. The strategy has 14,038,181 positions, at most 17 intervals on the board and at most 184 inserts.
-`cxx/strategy_check` (96 seconds, 3 GB) and `check_strategy.py` (7 minutes) accept it. On 4 cores:
-
-```bash
-./tree 7 12 4 ends=20 from=10 order=o712.ord                  # Builder WINS: about 50 minutes, 12 GB of memory, 7.7 GB for the order file
-./plan o712.ord 4 7_12.plan                                   # 3 minutes, 6 GB: the 963,788 windows that are needed, out of 957 million in the file
-./strategy 7_12.plan 7 12 4 7_12.strategy                     # half a minute
-```
-
-The run was stopped after 40 minutes, most likely for lack of memory, and went on from its order file with `resume=` (11 minutes). As with 5 9 the
-turning point is the window `[AaAa]`, two separate intervals of the same colour. It came up after about 916 million windows, and from then on small
-windows win one after the other.
-
-## Short proofs
-
-A win can also be written as a list of windows (the parts of a board explained under "Idea"). Every line has a window, Builder's insert, and for
-every colour that the Algorithm can give the number of an earlier line. The last line is the empty board. That is much shorter than a strategy
-file, which lists every position:
-
-| file | Builder forces | lines |
-|---|---|---|
-| `proofs/4_7.proof` | 7 colours with cliques of 4 | 61 |
-| `proofs/6_10.proof` | 10 colours with cliques of 6 | 298 |
-| `proofs/8_13.proof` | 13 colours with cliques of 8 | 6,139 |
-
-```bash
-python3 check_proof.py proofs/8_13.proof                      # a few seconds; --show prints every line
-```
-
-`check_proof.py` shares nothing with the solvers and has about 80 lines. It checks for every line that the insert changes nothing else,
-that no clique is too large, that no answer of the Algorithm is missing, and that every answer contains the window of the earlier line (or its
-mirror image, with the colours renamed). How to read a window: `AB[abC]c` has the intervals A and B open at the left cut, then A ends, B ends,
-and an interval of colour C begins that is still open at the right cut. `new` stands for every colour that does not occur in the window. For
-example the last lines for 7 colours:
+`AB[abC]c` has the intervals A and B open at the left cut. Then A ends, B ends, and an interval of colour C begins that is still open at the right cut.
+The letter is the colour. Z is Builder's new interval, and `new` stands for every colour that does not occur in the window. The last lines for 7
+colours with cliques of 4:
 
 ```
-56 AB[abCcDE]de AB[ZabzCcDE]de C:49 D:41 E:55 new:51
 57 A[aBbCD]cd A[ZazBbCD]cd B:49 C:41 D:55 new:56
 58 A[aBbC]c A[aBbZCz]c A:41 B:49 new:57
 59 A[aB]b A[aZzB]b A:49 B:49 new:58
@@ -88,14 +40,38 @@ example the last lines for 7 colours:
 61 [] [Zz] new:60
 ```
 
-The files are small because the plan was improved many times (`slim` for small order files, `proof3` for larger ones). They are not known to be
-the smallest possible. How they were made:
+So on the empty board Builder plays one interval. With an interval of colour A that is still open at the right (line 60) he plays Z just before it: if
+Z gets the same colour he goes on with line 52, otherwise with line 59.
+
+### How to repeat the wins
 
 ```bash
-./tree 4 7 1 ends=10 order=o47.ord && ./slim 4_7.plan 1000 2 o47.ord && python3 write_proof.py 4_7.plan 4 7 4_7.proof
-./tree 6 10 1 ends=13 from=13 order=o610.ord && ./slim 6_10.plan 400 2 o610.ord && python3 write_proof.py 6_10.plan 6 10 6_10.proof
-./proof3 o813.ord 8_13.strategy 4 30 8_13.plan && python3 write_proof.py 8_13.plan 8 13 8_13.proof      # o813.ord as above
+for f in tree win2 win3 count front proof proof2 proof3 plan strategy slim write_proof check_proof check_strategy peek pick join dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
+
+./tree 5 9 4 ends=20 from=8 most=14 order=o59.ord             # WINS: 6 minutes, 2 GB, at most 14 intervals
+./tree 7 12 4 ends=20 from=10 order=o712.ord                  # WINS: about 50 minutes, 12 GB, and 7.7 GB of disk for the order file
+./win3 8 13 4 ends=16 from=13 slots=25 words=25 order=o813.ord    # WINS: 100 seconds
+
+./plan o712.ord 4 7_12.plan                                   # which windows are needed: 3 minutes, 6 GB
+./write_proof 7_12.plan 7 12 4 7_12.proof && ./check_proof 7_12.proof
+./strategy 7_12.plan 7 12 4 7_12.strategy && ./check_strategy 7_12.strategy
+
+./tree 4 7 1 ends=10 order=o47.ord && ./slim 4_7.plan 1000 2 o47.ord && ./write_proof 4_7.plan 4 7 1 4_7.proof          # the short proofs
+./tree 6 10 1 ends=13 from=13 order=o610.ord && ./slim 6_10.plan 400 2 o610.ord && ./write_proof 6_10.plan 6 10 1 6_10.proof
+./proof3 o813.ord 8_13.strategy 4 30 8_13.plan && ./write_proof 8_13.plan 8 13 1 8_13.proof
 ```
+
+Times are for 4 cores. The numbers change a little from run to run, because the threads find windows in another order.
+
+### What happens in the searches
+
+- 5 9 loses with 19 free end points and wins with 20. With 18 the smallest winning windows have 7 end points, with 19 they have 6: `[AaBbAa]`, three
+  separate intervals coloured A, B, A. With 20 the window `[AaAa]` wins, two separate intervals of the same colour, and from then on nearly everything wins.
+- 7 12 also loses with 19 and wins with 20, and `[AaAa]` is the turning point again. It came up after about 916 of 957 million windows.
+- The run for 7 12 was stopped after 40 minutes, most likely for lack of memory, and went on from its order file with `resume=` (11 minutes).
+- The first strategy for 5 9 (10,427,598 positions, at most 15 intervals, 189 inserts) came from an older program that ran out of memory at 475 million
+  windows. By then the windows with at most 14 end points were enough: `pick` took them from the order file, a search with `ends=14` got from them to the
+  empty board in one second, and `join` put the two order files together.
 
 ## Idea
 
@@ -118,48 +94,32 @@ stored window. The size of a window is `A * (end points inside) + B * (intervals
 
 | file | what it does |
 |---|---|
-| `tree.cpp` | the fastest solver, the one to use: same options and files, 10 to 15 times as fast as `win3`. See `TREE.md` |
-| `win3.cpp` | the solver before it: cheaper closing passes, saves and restarts |
-| `win2.cpp` | the version before it. The other tools include this one; they read the files of both |
+| `tree.cpp` | the solver to use, 10 to 15 times as fast as `win3`. Options in `TREE.md` |
+| `win3.cpp`, `win2.cpp` | the solvers before it. They read and write the same files, and the tools below include them |
+| `plan.cpp` | the windows that a win needs, from an order file (about 4 bytes of memory per window of the file) |
+| `write_proof.cpp`, `check_proof.cpp` | a plan as a proof with line numbers, and its separate checker |
+| `strategy.cpp`, `check_strategy.cpp` | a plan as a strategy file, and a separate checker for strategy files |
+| `slim.cpp` | the shortest plan it can find for small order files: `slim <plan file> <rounds> <seed> <order file> [order file ...]` |
+| `proof.cpp`, `proof2.cpp`, `proof3.cpp` | older: plan and strategy in one program. `proof3` improves the plan several times, with prices learned from the last one |
+| `peek.cpp`, `pick.cpp`, `join.cpp` | show the small windows of an order file; take them out as a file for `load=`; put several order files together |
 | `count.cpp` | counts the positions with few intervals that win because of a file of windows, to compare with the older solvers |
-| `front.cpp` | share of all windows with m end points that win |
-| `proof.cpp` | turns a win into a strategy file in the format of `cxx/README.md` |
-| `proof2.cpp` | the same for very large order files: 15 bytes per window instead of 40, several threads, can also write the list of needed windows |
-| `plan.cpp`, `strategy.cpp` | the two halves of `proof2` for order files larger than the memory: the needed windows (about 4 bytes per window of the file), and the strategy file from them |
-| `proof3.cpp` | `proof2` with better plans: made several times, with prices learned from the last plan. Writes the list of needed windows too |
-| `slim.cpp` | the shortest list of windows it can find for a win, for small order files: `slim <plan file> <rounds> <seed> <order file> [order file ...]` |
-| `write_proof.py`, `check_proof.py` | a list of windows as a proof with line numbers, and its separate checker |
-| `peek.cpp` | shows the small windows of an order file, also while it is being written |
-| `pick.cpp`, `join.cpp` | the small windows of an order file as a file for `load=`; several order files as one |
-| `check_strategy.py` | separate checker for strategy files |
-| `dump.cpp` | windows as text: `AB[aCb]c` = A and B open at the left cut, C open at the right cut |
+| `front.cpp`, `dump.cpp` | share of all windows with m end points that win; windows as text |
+
+`win2` and `win3` have these options:
 
 ```bash
-for f in tree win2 win3 count front proof proof2 proof3 plan strategy slim peek pick join dump; do g++ -O3 -march=native -std=c++17 -pthread $f.cpp -o $f; done
-./win2 <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [passes=P] [slots=lg] [words=lg] [save=FILE] [order=FILE] [log=seconds]
+./win3 <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [passes=P] [slots=lg] [words=lg] [save=FILE] [order=FILE] [log=seconds]
 ```
 
 - `from=S0`: do size S0 first, clean up, then go up one by one. Best for large limits.
 - `slots=`, `words=`: log2 of the first table size and of the filter size. The table grows by itself at 75%.
 - `passes=0`: stop after the first phase. Enough when only a win is wanted; prints `has no win yet`.
-- `order=FILE`: windows in order of discovery, for `proof`. In `win2` use it without `from=` and with enough `slots=`, because the
-  clean-up loses the order. `win3` keeps a list of everything it finds, so there it works with `from=` and with passes (not with `load=`).
-
-`win3` takes the same options and four more:
-
-- `save=FILE`: writes the smallest windows after every size and every pass, not only at the end. On SIGTERM or Ctrl-C it cleans up,
-  saves and stops.
-- `load=FILE`: starts from a saved file with the same omega, C and kind of size, and goes on one size higher (or repeats the last
+- `order=FILE`: windows in order of discovery. In `win2` use it without `from=` and with enough `slots=`, because the clean-up loses the order.
+- `save=FILE` (`win3`): writes the smallest windows after every size and every pass. On SIGTERM or Ctrl-C it cleans up, saves and stops.
+- `load=FILE` (`win3`): starts from a saved file with the same omega, C and kind of size, and goes on one size higher (or repeats the last
   size when the file is at the limit already). `ends=17 load=e16.win` is the normal way to go one step further.
-- `add=FILE`: windows from another search (any limit) join a set that is already closed at this limit; only what they change is tried.
-- `delta=0`: every pass tries everything again, as in `win2`. Without it only the first pass does. A later pass tries only inserts in
-  which a window can take part that was found since the last pass began. Same numbers as `win2` on 5 9 at 15, 16 and 17, 6 10 at 12, 7 12 at 15.
-
-A win as a strategy file:
-
-```bash
-./win3 6 10 4 ends=13 from=10 order=o610.ord && ./proof o610.ord 6_10.strategy && python3 check_strategy.py 6_10.strategy
-```
+- `add=FILE` (`win3`): windows from another search join a set that is already closed at this limit; only what they change is tried.
+- `delta=0` (`win3`): every pass tries everything again, as in `win2`.
 
 ## Test numbers
 
@@ -231,9 +191,3 @@ Tested on 29 December, so that nobody has to try them again:
 - Other ways to write a window. Windows with the same ending can share it in memory (5 times fewer nodes for 5 9, 11 to 16 times for 7 12), so the order and the
   names of the letters matter. The present ones are the best of four; the others need 15 to 90% more nodes. Letting the shared part rename
   the colours saves only 10% more.
-
-## Forward search (work in progress)
-
-`goal.cpp` starts from a small window and searches forward, best first, with a file of stored windows as known wins. Every win it
-proves is cut down to a smallest window and stored at once. `model_5_9.txt` is a rule for the odds of a win, fitted by `fitv.py`
-on positions with known answers. It needs `-DNKID=8` for up to 9 colours and `-DNKID=12` for up to 13.

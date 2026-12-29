@@ -34,7 +34,7 @@ Builder forces 9 colours with cliques of 5, and the smallest board on which he c
 ./tree 5 9 4 ends=20 from=8 most=14 order=o14.ord     # Builder WINS: 387 seconds, 2.0 GB on 4 cores
 ./proof2 o14.ord 5_9_board14.strategy 4               # 2.5 minutes, 4 GB
 strategy_check 5_9_board14.strategy                   # Strategy is correct.
-python3 check_strategy.py 5_9_board14.strategy        # correct, at most 231 inserts, never more than 14 intervals, 6,872,327 positions
+./check_strategy 5_9_board14.strategy                 # correct, at most 231 inserts, never more than 14 intervals, 6,872,327 positions
 ```
 
 - Without `most=14` the win comes out as well: 346 seconds, 3.1 GB, a strategy with 7,366,479 positions and at most 15 intervals. On the server tcs
@@ -88,4 +88,4 @@ python3 check_strategy.py 5_9_board14.strategy        # correct, at most 231 ins
 A closing pass over the set for ends=19 (`load=` the saved file, one walk over all boards) finds no further window: 24 s (version of 14:30).
 
 The files for 5 9 ends=16, ends=17, board=12 and 7 12 ends=16 are the same as those of `win3`, window by window. The strategy files made
-from the wins with `proof` pass `check_strategy.py`.
+from the wins with `proof` pass `check_strategy`.
