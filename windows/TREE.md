@@ -5,7 +5,7 @@ Written by Claude, 29 December 2026. **Not reviewed by a person.**
 
 ```bash
 g++ -O2 -march=native -std=c++17 -pthread tree.cpp -o tree
-./tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [first=G,G,..] [load=FILE] [save=FILE] [order=FILE] [log=0/1/2] [check=1] [numa=1]
+./tree <omega> <C> <threads> board=N | ends=M | size=A,B,S  [from=S0] [most=N] [first=G,G,..] [load=FILE] [save=FILE] [order=FILE] [log=0/1/2] [check=1] [numa=1] [group=G]
 ```
 
 `-O3` gives no more speed. g++ 15.2 with `-O3` translates one loop wrongly (the first version crashed at once on such a machine); the program now
@@ -19,6 +19,7 @@ keeps that loop away from the optimiser, and all tests pass with g++ 13.3 and 15
 - `save=`, `load=`: the files of `win3`. `count`, `front`, `dump` read them.
 - `order=FILE`: windows in the order of discovery for `proof` and `proof2`. Works with `from=`.
 - `check=1`: reads the whole tree back after every round (slow, for tests). `numa=1`: spreads the memory over all sockets.
+- `group=G`: size of the parts in which the tree is built and changed (default 10000: the number of windows that a window sees in its own part). Only for tests.
 - `log=2`: one line per round.
 
 The search part has two versions with the same steps: one for processors with AVX-512 (F, BW, DQ, VL), one for all others with AVX2 and BMI2.
@@ -56,6 +57,11 @@ python3 check_strategy.py 5_9_board14.strategy        # correct, at most 231 ins
 - After a round the new windows are sorted, tidied and merged. Parts of the tree that do not change are kept. Lists of new windows hold one
   number of 8 bytes per window, in the order of the tree.
 - Memory at the peak: about 20 to 30 bytes per window of the largest set.
+- The threads stay alive between two steps, and all steps that grow with the number of windows are shared among them, the top of the tree too. A
+  simulation on this machine (tasks timed one by one, then dealt to 72 threads) gives 3.5 s for 5 9 ends=18 and 1.6 s for 6 11 ends=21, 7 and 9
+  times less than with 4 threads. It knows nothing about slow memory on a machine with four sockets.
+- On macOS (Apple clang, `-arch x86_64 -O2 -mavx2 -mbmi -mbmi2 -mlzcnt -mpopcnt`, runs under Rosetta) an earlier version worked; this one has the
+  few changes it needs there built in, but they are not tested.
 
 ## Test numbers (4 cores, Xeon 2.1 GHz)
 
@@ -63,7 +69,7 @@ python3 check_strategy.py 5_9_board14.strategy        # correct, at most 231 ins
 |---|---|---|---|---|
 | `tree 5 9 4 ends=16 from=8` | LOSES | 405,623 | 0.8 s | 9.8 s |
 | `tree 5 9 4 ends=17 from=8` | LOSES | 1,550,650 | 4.2 s | 63 s |
-| `tree 5 9 4 ends=18 from=8` | LOSES | 7,810,985 | 27 s | |
+| `tree 5 9 4 ends=18 from=8` | LOSES | 7,810,985 | 24 s | |
 | `tree 5 9 4 ends=19 from=8` | LOSES | 25,985,624 | 160 s, 0.8 GB | |
 | `tree 5 9 4 ends=20 from=8` | WINS | | 346 s, 3.1 GB | |
 | `tree 5 9 4 ends=20 from=8 most=14` | WINS | | 387 s, 2.0 GB | |
@@ -71,8 +77,8 @@ python3 check_strategy.py 5_9_board14.strategy        # correct, at most 231 ins
 | `tree 5 9 4 ends=22 from=8 most=12` | LOSES | 622,901 | 14 s | |
 | `tree 5 9 4 board=13 from=8` | LOSES | 17,164,416 | 335 s (version of 14:30) | 37 min |
 | `tree 7 12 4 ends=16 from=10` | LOSES | 577,696 | 0.7 s | 9.1 s |
-| `tree 6 11 4 ends=21 from=10` | LOSES | 25,631,759 | 21 s, 0.9 GB (3 threads) | |
-| `tree 6 11 4 ends=22 from=10` | LOSES | 156,602,306 | 140 s, 4.3 GB (3 threads) | |
+| `tree 6 11 4 ends=21 from=10` | LOSES | 25,631,759 | 15 s, 0.9 GB | |
+| `tree 6 11 4 ends=22 from=10` | LOSES | 156,602,306 | 100 s, 4.3 GB | |
 | `tree 5 9 4 size=2,-1,18` | LOSES | 26,135 | | |
 | `tree 8 13 4 size=2,-1,15` | LOSES | 240,884 | | |
 | `tree 4 7 1 ends=9` / `tree 6 10 1 ends=13` | WINS | | | |
