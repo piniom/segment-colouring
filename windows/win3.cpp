@@ -27,6 +27,7 @@ using u64 = uint64_t; using u32 = uint32_t; using u16 = uint16_t; using u8 = uin
 static constexpr int MAXW = 8, MAXK = 14, MAXM = 30;
 static int W, K, M, THREADS = 1;                              // largest clique, colours of the Algorithm, longest window (end points)
 static bool TRIM = true, DELTA = false, NEWS = false;          // DELTA: only what a new window takes part in; NEWS: keep a list of new windows
+static bool ONEFIT = false;                                   // the filter answers for the full size only (goal-directed search)
 static int MULT = 99, MINCOL = 0, FROMSIZE = 0;                // optional: store only windows in which no colour occurs more than MULT times, with at least MINCOL colours (from size FROMSIZE on)
 static int SA = 1, SB = 0, SMAX, CTX, WO, WC, NCAP = 99;      // size: weights of an open interval at the left cut, a left end, a right end; NCAP: most intervals in a window
 
@@ -114,7 +115,7 @@ struct Store {
     void mark(u64 key, int fit, int bit) { Ask q = ask(key, fit); u64 z = rotr(1ull << bit, 64 - q.b), m = z | rotr(z, 64 - q.d1) | rotr(z, 64 - q.d2); if ((f[q.at].load(std::memory_order_relaxed) & m) != m) { f[q.at].fetch_or(m, std::memory_order_relaxed); marks.fetch_add(1, std::memory_order_relaxed); } }
     void add_marks(const Word& w) {
         int size = size_of(w);
-        for (int fit = size; fit <= SMAX; fit++) { Cur c; u8 q[MAXM + MAXW]; int cl = 0, n = w.o; for (int i = 0; i < n; i++) q[i] = i; c.root(q, n, fit);
+        for (int fit = ONEFIT ? SMAX : size; fit <= SMAX; fit++) { Cur c; u8 q[MAXM + MAXW]; int cl = 0, n = w.o; for (int i = 0; i < n; i++) q[i] = i; c.root(q, n, fit);
             for (int i = 0; i < w.m; i++) { int j = w.a[i] < 0 ? 0 : c.index(w.a[i]); mark(c.key(), fit, i == w.m - 1 ? 16 + j : j); if (w.a[i] < 0) c.pop(q[cl++]); else { c.push(w.a[i], j); q[n++] = w.a[i]; } } }
     }
 };
