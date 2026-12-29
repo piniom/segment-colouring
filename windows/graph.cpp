@@ -170,48 +170,39 @@ static Res make(int q, const Res* r, int th) {
     u64 nib = ~0ull, w[16]; u32 t[16]; int c = 0; const int e = last_of(q); for (int j = 0; j <= e; j++) { if (r[j].none()) continue; int x = 0; if (!r[j].eps()) { w[c] = r[j].v; t[c++] = r[j].p; x = std::min(least_of(r[j]) + 1, 14); } nib = (nib & ~(15ull << 4 * j)) | (u64)x << 4 * j; }
     if (nib == ~0ull) return NONE_; const u64 p = c ? store.block(c, w, t, th) : 0; return Res{(smear(nib, q) & ~HI) | (p >> 32) << 56, (u32)p};
 }
-// ---- what is known already: situation -> set. A line of 64 bytes has 8 places of 7 bytes. "No window", by far the most frequent answer, takes one place (56 bits of the key), a set
-// takes three: 0 to 2 or 3 to 5. What cost the least work to find goes when a line is full. The number of lines doubles while the search goes on if it is too small; answers whose
-// line changes then are lost
+// ---- what is known already: situation -> set. A line of 64 bytes has 8 places. "No window", by far the most frequent answer, takes one place, a set takes three: 0 to 2 or 3 to 5.
+// What cost the least work to find goes when a line is full. The number of lines doubles while the search goes on if it is too small; answers whose line changes then are lost.
+// Nobody locks anything: a place names its situation itself, a set has a check number, so whatever two threads leave behind in the same line, no one finds a wrong answer there
 struct Key { u64 a, b; };
 static struct Memo {
-    enum { FREE = 0, NOTHING = 1, WORKING = 2, SET = 3 };     // what a place holds; FREE also for the 2nd and 3rd place of a set
-    struct alignas(64) Line { std::atomic<u64> head; u32 lo[8]; u16 mid[8]; u8 hi[8]; };      // head: bit 0 lock, 15 bits version, 8 x 2 bits what, 8 x 1 bit work, 24 bits phase
-    Line* line = nullptr; int most = 0, kind = 0; u32 phase = 0; std::atomic<u64> mask{0}, used_{0}; static thread_local u32 mine; void open(int b) { most = b; line = room<Line>(64ull << b); for (int& x : last) x = 14; }
+    enum { NOTHING = 1, WORKING = 2, SET = 3 };               // a place: bits 0-1 what, 2 took some work, 3-10 phase, 11-63 bits of the key
+    static constexpr u64 NAME = ~2047ull; u64* line = nullptr; int most = 0, kind = 0; u64 phase = 0, widest = 0; std::atomic<u64> mask{0}, used_{0}; static thread_local u32 mine;
     enum Kind { WALK, FULL_WALK, FILTER, SELF, MIRROR, JOIN, COUNT, KINDS }; int last[KINDS];      // numbers of lines that the searches of every kind needed the last time
-    void start(Kind k) { const u64 u = used_, l = mask + 1; if (phase) last[kind] = std::max(14, 63 - __builtin_clzll(l) - (u * 4 < l * 3)); kind = k; mask = (1ull << std::min(last[k], most)) - 1; used_ = 0; next(); }      // forgets everything
+    void open(int b) { most = b; line = room<u64>(64ull << b); for (int& x : last) x = 14; } void close() { madvise((void*)line, 64ull << most, MADV_DONTNEED); }
+    void start(Kind k) {                                      // forgets everything
+        const u64 u = used_, l = mask + 1; widest = std::max(widest, l); if (phase) last[kind] = std::max(14, 63 - __builtin_clzll(l) - (u * 4 < l * 3)); kind = k; mask = (1ull << std::min(last[k], most)) - 1; used_ = 0;
+        if (++phase == 256) { phase = 1; parallel([&](int th) { const u64 a = widest * th / THREADS, b = widest * (th + 1) / THREADS; memset((void*)(line + 8 * a), 0, 64 * (b - a)); }); }
+    }
     void more() { const u64 u = used_.fetch_add(mine) + mine; mine = 0; u64 m = mask; if (u > m * 3 && m + 1 < 1ull << most) mask.compare_exchange_strong(m, 2 * m + 1); }
-    void close() { madvise((void*)line, 64ull << most, MADV_DONTNEED); }
-    void next() { if (++phase == 1u << 24) { memset((void*)line, 0, 64ull << most); phase = 1; } }
-    void prefetch(Key k) const { _mm_prefetch((const char*)&line[k.b & mask.load(std::memory_order_relaxed)], _MM_HINT_T0); }
-    static u32 what(u64 h, int i) { return h >> (16 + 2 * i) & 3; }
-    INL static u32 equal(const Line& l, u64 a) { const u32 x = _mm256_cmpeq_epi32_mask(_mm256_loadu_si256((const __m256i*)l.lo), _mm256_set1_epi32((int)a)); if (!x) return 0; const __m128i m = _mm_loadu_si128((const __m128i*)l.mid), h = _mm_loadl_epi64((const __m128i*)l.hi); return x & _mm_cmpeq_epi16_mask(m, _mm_set1_epi16((short)(a >> 32))) & _mm_cmpeq_epi8_mask(h, _mm_set1_epi8((char)(a >> 48))); }
-    static u32 used(u64 h) { return _pext_u32((u32)(h >> 16) | (u32)(h >> 17), 0x5555); }      // places that begin an answer
-    INL static bool read(const Line& l, u64 h, u64 a, Res& r) {
-        const u32 e = equal(l, a) & used(h); if (!e) return false; const int i = __builtin_ctz(e); const u32 w = what(h, i); if (w == NOTHING) r = NONE_; else if (w == WORKING) r = BUSY; else r = Res{l.lo[i + 1] | (u64)l.lo[i + 2] << 32, l.mid[i + 1] | (u32)l.mid[i + 2] << 16}; return true;
-    }
+    u64* at(Key k) const { return line + 8 * (k.b & mask.load(std::memory_order_relaxed)); }
+    void prefetch(Key k) const { _mm_prefetch((const char*)at(k), _MM_HINT_T0); }
+    static u64 check(u64 v, u32 p, u64 a) { return mul_(v ^ a, (u64)p ^ 0x9e3779b97f4a7c15ull) >> 35 << 35; }
     INL bool find(Key k, Res& r) const {
-        const Line& l = line[k.b & mask.load(std::memory_order_relaxed)]; for (;;) { const u64 h = l.head.load(std::memory_order_acquire); if (h >> 40 != phase) return false; if (h & 1) { _mm_pause(); continue; } const bool y = read(l, h, k.a, r); std::atomic_thread_fence(std::memory_order_acquire); if (l.head.load(std::memory_order_relaxed) == h) return y; }
+        const u64* l = at(k); const __m512i x = _mm512_load_si512(l); const u32 e = _mm512_cmpeq_epi64_mask(_mm512_and_si512(x, _mm512_set1_epi64(~7ll)), _mm512_set1_epi64((k.a & NAME) | phase << 3)); if (!e) return false;
+        alignas(64) u64 y[8]; _mm512_store_si512(y, x); const int i = __builtin_ctz(e); const u32 w = y[i] & 3; if (w == NOTHING) { r = NONE_; return true; } if (w == WORKING) { r = BUSY; return true; } if (i > 3) return false;
+        const u64 v = y[i + 1], z = y[i + 2]; if (z >> 35 << 35 != check(v, (u32)z, k.a)) return false; r = Res{v, (u32)z}; return true;
     }
-    // the line with its lock closed
-    u64 lock(Line& l) { u64 h; for (;;) { h = l.head.load(std::memory_order_relaxed); if (!(h & 1) && l.head.compare_exchange_weak(h, h | 1, std::memory_order_acquire)) break; _mm_pause(); } std::atomic_thread_fence(std::memory_order_release); return h >> 40 == phase ? h : (h & 0xfffe) | (u64)phase << 40; }
-    static void unlock(Line& l, u64 h) { l.head.store((h & ~0xffffull) | ((h + 2) & 0xfffe), std::memory_order_release); }
-    static void tag(Line& l, int i, u64 a) { l.lo[i] = (u32)a; l.mid[i] = (u16)(a >> 32); l.hi[i] = (u8)(a >> 48); }
-    static u64 with(u64 h, int i, u32 w, u32 work) { return (h & ~(3ull << (16 + 2 * i)) & ~(1ull << (32 + i))) | (u64)w << (16 + 2 * i) | (u64)work << (32 + i); }
-    static u32 worth(u64 h, int i) { const u32 w = what(h, i); return !w ? 0 : w == WORKING ? 6 : w == NOTHING ? 1 + 2 * (h >> (32 + i) & 1) : 2 + (h >> (32 + i) & 7); }
     void put(Key k, Res r, u32 use) {                         // use: 0..7
         const u32 w = r.none() ? NOTHING : r.busy() ? WORKING : SET; if (w != WORKING && (mine += w == SET ? 3 : 1) >= 4096) more();
-        Line& l = line[k.b & mask.load(std::memory_order_relaxed)]; u64 h = lock(l); const u32 e = equal(l, k.a) & used(h); int i = e ? __builtin_ctz(e) : -1;
-        if (i >= 0 && (w == WORKING || what(h, i) == SET)) { unlock(l, h); return; }      // someone else was faster
+        u64* l = at(k); const u64 name = (k.a & NAME) | phase << 3; const __m512i x = _mm512_load_si512(l), three = _mm512_set1_epi64(3); const u32 e = _mm512_cmpeq_epi64_mask(_mm512_and_si512(x, _mm512_set1_epi64(~7ll)), _mm512_set1_epi64(name)); int i = e ? __builtin_ctz(e) : -1; auto write = [&](int i, u64 z) { __atomic_store_n(l + i, z, __ATOMIC_RELEASE); };
+        const u32 sets = _mm512_cmpeq_epi64_mask(_mm512_and_si512(x, three), three), live = _mm512_cmpeq_epi64_mask(_mm512_and_si512(x, _mm512_set1_epi64(2040)), _mm512_set1_epi64(phase << 3)) & _mm512_test_epi64_mask(x, three), hard = _mm512_test_epi64_mask(x, _mm512_set1_epi64(4)); if (i >= 0 && (w == WORKING || (sets >> i & 1))) return;      // someone else was faster
+        const u32 s = live & sets & 9, full = (s & 1) * 7 | (s >> 3) * 56;      // sets, all their places
         if (w != SET) {
-            if (i < 0) {
-                const u32 u = used(h), none = ~(u | (what(h, 0) == SET ? 6 : 0) | (what(h, 3) == SET ? 48 : 0)) & 255; if (none) i = 31 - __builtin_clz(none);
-                else { u32 b = 99; for (int z = 0, f = k.a >> 56 & 7; z < 8; z++) { const int j = (f + z) & 7; if (u >> j & 1) { const u32 x = worth(h, j); if (x < b) b = x, i = j; } } if (b > 1 && w == NOTHING && use <= 1) { unlock(l, h); return; } if (what(h, i) == SET) h = with(with(with(h, i, FREE, 0), i + 1, FREE, 0), i + 2, FREE, 0); }
-            }
-            tag(l, i, k.a); h = with(h, i, w, w == WORKING || use > 1); unlock(l, h); return;
+            if (i < 0) { const u32 free = ~(live | full) & 255, single = ~full & 255, easy = single & ~hard; if (free) i = 31 - __builtin_clz(free); else if (easy || single) { if (!easy && w == NOTHING && use <= 1) return; const u32 y = easy ? easy : single; const int f = k.a >> 11 & 7; i = (__builtin_ctz((y | y << 8) >> f) + f) & 7; } else i = 3 * (k.a >> 11 & 1); }
+            write(i, name | (w == WORKING || use > 1) << 2 | w); return;
         }
-        if (i >= 0) h = with(h, i, FREE, 0); u32 c[2]; for (int t = 0; t < 2; t++) c[t] = what(h, 3 * t) == SET ? worth(h, 3 * t) : worth(h, 3 * t) + worth(h, 3 * t + 1) + worth(h, 3 * t + 2); const int j = c[0] < c[1] || (c[0] == c[1] && (k.a >> 56 & 1)) ? 0 : 3;
-        for (int z = 0; z < 3; z++) h = with(h, j + z, FREE, use >> z & 1); h |= (u64)SET << (16 + 2 * j); tag(l, j, k.a); l.lo[j + 1] = (u32)r.v; l.lo[j + 2] = (u32)(r.v >> 32); l.mid[j + 1] = (u16)r.p; l.mid[j + 2] = (u16)(r.p >> 16); unlock(l, h);
+        if (i >= 0) write(i, 0); u32 c[2]; for (int t = 0; t < 2; t++) c[t] = s >> 3 * t & 1 ? 3 + (l[3 * t + 2] >> 32 & 7) : __builtin_popcount(live >> 3 * t & 7) + 2 * __builtin_popcount((live & hard) >> 3 * t & 7);
+        const int j = c[0] < c[1] || (c[0] == c[1] && (k.a >> 11 & 1)) ? 0 : 3; write(j, 0); write(j + 1, r.v); write(j + 2, r.p | (u64)use << 32 | check(r.v, r.p, k.a)); write(j, name | (use > 1) << 2 | SET);
     }
     // asks for an answer. true: r is it (or PEND: another thread works on it and ask is set). false: it has to be found now; share: the others are told so
     bool known(Key k, bool share, bool ask, Res& r) { if (find(k, r)) { if (!r.busy()) return true; if (ask) { r = PEND; return true; } return false; } if (share) put(k, BUSY, 7); return false; }
@@ -341,8 +332,8 @@ struct alignas(64) Walk {
     // the name of a situation: everything after it depends on these numbers and on the beginnings (in any order) only. KIND 0: the insert comes later, 1: it is open, 2: it is closed
     INL static void mixed(Z v, Z a, __mmask8 in, Z& s1, Z& s2) {      // adds a number of 128 bits for each of eight beginnings
         auto sh = [](Z x, int k) { return _mm512_xor_si512(x, _mm512_srl_epi64(x, _mm_cvtsi32_si128(k))); };
-        Z x = _mm512_mullo_epi64(_mm512_xor_si512(v, _mm512_rol_epi64(a, 17)), all8(0x9e3779b97f4a7c15ull)); x = _mm512_mullo_epi64(_mm512_add_epi64(sh(x, 32), a), all8(0xd6e8feb86659fd93ull)); x = sh(_mm512_mullo_epi64(sh(x, 29), all8(0x9fb21c651e98df25ull)), 32); s1 = _mm512_mask_add_epi64(s1, in, s1, x);
-        Z y = _mm512_mullo_epi64(_mm512_xor_si512(a, _mm512_rol_epi64(v, 29)), all8(0xd1342543de82ef95ull)); y = _mm512_mullo_epi64(_mm512_add_epi64(sh(y, 32), v), all8(0xaf251af3b0f025b5ull)); y = sh(_mm512_mullo_epi64(sh(y, 31), all8(0xb492b66fbe98f273ull)), 32); s2 = _mm512_mask_add_epi64(s2, in, s2, y);
+        Z x = _mm512_mullo_epi64(_mm512_xor_si512(v, _mm512_rol_epi64(a, 17)), all8(0x9e3779b97f4a7c15ull)); x = sh(_mm512_mullo_epi64(_mm512_add_epi64(sh(x, 32), a), all8(0xd6e8feb86659fd93ull)), 29); s1 = _mm512_mask_add_epi64(s1, in, s1, x);
+        Z y = _mm512_mullo_epi64(_mm512_xor_si512(a, _mm512_rol_epi64(v, 29)), all8(0xd1342543de82ef95ull)); y = sh(_mm512_mullo_epi64(_mm512_add_epi64(sh(y, 32), v), all8(0xaf251af3b0f025b5ull)), 31); s2 = _mm512_mask_add_epi64(s2, in, s2, y);
     }
     template <int KIND> INL static Key name(const Pos& P, const List& l, u32 C, u32 E, bool nw) {
         Z s1 = _mm512_setzero_si512(), s2 = s1; const Z sets = all8((u64)((KIND ? C | E : BARE) & 0xffff) << 48), rest = all8(L32 | 15ull << 32 | FLEAD | (nw ? 0 : FNEW));
@@ -350,7 +341,8 @@ struct alignas(64) Walk {
             const int m = l.n - i; const __mmask8 k = m >= 8 ? 255 : (1u << m) - 1; const Z v = _mm512_maskz_loadu_epi64(k, l.v + i), a0 = _mm512_maskz_loadu_epi64(k, l.a + i), s = _mm512_and_si512(a0, sets), a = _mm512_or_si512(_mm512_and_si512(a0, rest), s); const __mmask8 in = _mm512_test_epi64_mask(s, s); mixed(v, a, in, s1, s2);
         }
         int left = SMAX - P.size, lim = 0; if (KIND && HALF) { lim = std::min<int>(KIND == 1 ? P.p : P.p - P.after, WO && WC ? left / std::min(WO, WC) : 31); if (KIND == 2 && WO == 1 && WC == 1) left = lim; }      // with sizes 1 and 1 only the smaller limit counts
-        Hash h; h.add(_mm512_reduce_add_epi64(s1), _mm512_reduce_add_epi64(s2)); h.add((u64)C | (u64)E << 16 | (u64)P.hb << 32 | (u64)P.ub << 36 | (u64)(KIND ? P.k : 0) << 40 | (u64)(KIND == 1 ? P.hold : 0) << 44 | (u64)left << 48 | (u64)KIND << 56 | (u64)nw << 58 | (u64)(KIND ? (bool)P.edge : !P.len) << 59, (CAP < 99 ? P.n : 0) | lim << 8); return h.key();
+        const u64 y = (u64)C | (u64)E << 16 | (u64)P.hb << 32 | (u64)P.ub << 36 | (u64)(KIND ? P.k : 0) << 40 | (u64)(KIND == 1 ? P.hold : 0) << 44 | (u64)left << 48 | (u64)KIND << 56 | (u64)nw << 58 | (u64)(KIND ? (bool)P.edge : !P.len) << 59, z = (CAP < 99 ? P.n : 0) | lim << 8;
+        const u64 a = mul_(_mm512_reduce_add_epi64(s1) ^ y, 0x9e3779b97f4a7c15ull), b = mul_(_mm512_reduce_add_epi64(s2) + z * 0xd1342543de82ef95ull ^ rol(y, 32), 0xaf251af3b0f025b5ull); return Key{mix(a + rol(b, 21)), mix(b ^ rol(a, 37))};
     }
     bool known(Key k, int left, bool ask, Res& r) { st.asked++; return memo.known(k, THREADS > 1 && left >= SHARE, ask, r); }
     Res tell(Key k, Res r, u64 r0) { memo.put(k, r, use_of(st.rec - r0)); return r; }
@@ -359,7 +351,7 @@ struct alignas(64) Walk {
     static u32 ends_of(Res x) { return x.none() ? 0 : bits0(x.v); } static u32 bits0(u64 v) { u32 m = 0; for (int j = 0; j <= TOPL; j++) m |= (u32)!get_nib(v, j) << j; return m; }      // letters that complete a window
     // a situation that is asked for later: its place in the memory is on its way to the cache in the meantime
     struct Kid { Pos P; Next x; Node nd; List l; u32 C, E, q; bool nw; int j; Key k; };
-    INL void send(Kid& t, u64*& top, const List& o, Key k) { t.k = k; memo.prefetch(k); t.l = packed(o, top); top = t.l.end; }
+    INL void send(Kid& t, u64*& top, const List& o, Key k) { t.k = k; memo.prefetch(k); t.l = packed(o, top); top = t.l.end; alignas(64) u64 at[8]; for (int i = 0; i < o.n; i += 8) { _mm512_store_si512(at, _mm512_or_si512(_mm512_and_si512(_mm512_load_si512(t.l.a + i), all8(L32)), _mm512_srli_epi64(_mm512_and_si512(_mm512_load_si512(t.l.v + i), all8(HI)), 24))); for (int j = 0; j < std::min(8, o.n - i); j++) _mm_prefetch((const char*)(M8 + at[j]), _MM_HINT_T0); } }
     // f(kid, ask) for all kids; what another thread is working on comes last
     template <class F> INL void visit(Kid* t, int n, u32 skip, int left, Res* r, F f) {
         const int s = THREADS > 1 && left >= SHARE && n > 1 ? (me * 7 + left * 3) % n : 0; u32 late = 0;
@@ -458,20 +450,26 @@ static const Tree* F_;
 struct Filter {
     using L = List; std::vector<u64> stack = std::vector<u64>(1 << 16); int me = 0; u64 work = 0; static constexpr u64 ONE = 1ull << 48;
     // m = a set after h open intervals with q closed colours in the window; a = beginnings of windows of F that end here (all of them can still end in time); top = free memory; left = most size of a window from here on
-    Res go(Res m, int q, int h, const L& a, u64* top, int left, bool ask) {
-        if (m.none() || m.eps() || stop || (!a.n && F_->least + std::min(WO, WC) > left)) return m; Z s1 = _mm512_setzero_si512(), s2 = s1; u64 zero = 0;
-        { Z all = _mm512_set1_epi64(-1); for (int i = 0; i < a.n; i += 8) { const int c = a.n - i; const __mmask8 k = c >= 8 ? 255 : (1u << c) - 1; const Z v = _mm512_maskz_loadu_epi64(k, a.v + i); Walk::mixed(v, _mm512_maskz_loadu_epi64(k, a.a + i), k, s1, s2); Z x = _mm512_or_si512(v, _mm512_srli_epi64(v, 1)); x = _mm512_or_si512(x, _mm512_srli_epi64(x, 2)); all = _mm512_mask_and_epi64(all, k, all, x); } zero = ~_mm512_reduce_and_epi64(all) & 0x1111111111111111ull; }      // letters with which a window of F is complete
-        Hash s; s.add(_mm512_reduce_add_epi64(s1), _mm512_reduce_add_epi64(s2)); s.add(m.v, (u64)m.p << 32 | q << 8 | h | 1 << 16); const Key k = s.key(); Res R; const bool sh = THREADS > 1 && left >= SHARE; if (memo.known(k, sh, ask, R)) return R; const u64 w0 = work++;
-        struct Way { Res x; int j, g, l, q; L o; } way[16]; int n = 0; Res r[16], o[16]; std::fill(r, r + 16, NONE_); const u64 at = at_(m); int c = 0;
+    struct Way { Res x; int j, g, l, q; L o; Key k; u64 zero; bool easy; };
+    void look(Way& w) const {                                 // names the situation and fetches what is needed for it
+        const L& a = w.o; w.easy = w.x.none() || w.x.eps() || (!a.n && F_->least + std::min(WO, WC) > w.l); if (w.easy) return; Z s1 = _mm512_setzero_si512(), s2 = s1, all = _mm512_set1_epi64(-1); alignas(64) u64 at[8];
+        for (int i = 0; i < a.n; i += 8) { const int c = std::min(8, a.n - i); const __mmask8 k = (1u << c) - 1; const Z v = _mm512_maskz_loadu_epi64(k, a.v + i), y = _mm512_maskz_loadu_epi64(k, a.a + i); Walk::mixed(v, y, k, s1, s2); Z x = _mm512_or_si512(v, _mm512_srli_epi64(v, 1)); x = _mm512_or_si512(x, _mm512_srli_epi64(x, 2)); all = _mm512_mask_and_epi64(all, k, all, x);
+            _mm512_store_si512(at, _mm512_or_si512(_mm512_and_si512(y, all8(L32)), _mm512_srli_epi64(_mm512_and_si512(v, all8(HI)), 24))); for (int j = 0; j < c; j++) _mm_prefetch((const char*)(M8 + at[j]), _MM_HINT_T0); }
+        w.zero = ~_mm512_reduce_and_epi64(all) & 0x1111111111111111ull;      // letters with which a window of F is complete
+        Hash s; s.add(_mm512_reduce_add_epi64(s1), _mm512_reduce_add_epi64(s2)); s.add(w.x.v, (u64)w.x.p << 32 | w.q << 8 | w.g | 1 << 16); w.k = s.key(); memo.prefetch(w.k); _mm_prefetch((const char*)(M8 + at_(w.x)), _MM_HINT_T0);
+    }
+    Res go(const Way& u, u64* top, bool ask) {
+        if (u.easy || stop) return u.x; Res R; const bool sh = THREADS > 1 && u.l >= SHARE; if (memo.known(u.k, sh, ask, R)) return R; const u64 w0 = work++; const L& a = u.o; const int q = u.q;
+        Way way[16]; int n = 0; Res r[16], o[16]; std::fill(r, r + 16, NONE_); const u64 at = at_(u.x); int c = 0;
         for (int j = 0; j <= last_of(q); j++) {
-            const int y = get_nib(m.v, j); if (y == 15) continue; const int me_ = c; c += y > 0; if (zero >> 4 * j & 1) continue; if (!y) { r[j] = EPS; continue; }
-            Way& w = way[n++]; w.x = node(at, me_); w.j = j; w.g = h + (j ? 1 : -1); w.l = left - (j ? WO : WC); w.q = next_q(q, j); w.o = L{top, top + ((a.n + 15) & ~7), 0, nullptr}; const int lim = cap(w.l);
-            for (int i = 0; i < a.n; i += 8) { const Walk::Eight e(a.v + i, a.a + i, a.n - i); if (const __mmask8 k = Walk::fits(e, j, lim)) Walk::kids(e, j, k, all8(ONE), w.o); } if (w.g < W && F_->rem[w.g] <= w.l) w.o.push(F_->rv[w.g], F_->at[w.g] | ONE); top += 2 * ((a.n + 15) & ~7);
+            const int y = get_nib(u.x.v, j); if (y == 15) continue; const int me_ = c; c += y > 0; if (u.zero >> 4 * j & 1) continue; if (!y) { r[j] = EPS; continue; }
+            Way& w = way[n++]; w.x = node(at, me_); w.j = j; w.g = u.g + (j ? 1 : -1); w.l = u.l - (j ? WO : WC); w.q = next_q(q, j); w.o = L{top, top + ((a.n + 15) & ~7), 0, nullptr}; const int lim = cap(w.l);
+            for (int i = 0; i < a.n; i += 8) { const Walk::Eight e(a.v + i, a.a + i, a.n - i); if (const __mmask8 k = Walk::fits(e, j, lim)) Walk::kids(e, j, k, all8(ONE), w.o); } if (w.g < W && F_->rem[w.g] <= w.l) w.o.push(F_->rv[w.g], F_->at[w.g] | ONE); top += 2 * ((a.n + 15) & ~7); look(w);
         }
-        if (top > stack.data() + stack.size() - 1024) die("list too long"); in_turn(n, sh && n ? me % n : 0, sh, o, [&](int i, bool ask) { const Way& w = way[i]; return go(w.x, w.q, w.g, w.o, top, w.l, ask); }); for (int i = 0; i < n; i++) r[way[i].j] = o[i]; R = make(q, r, me); memo.put(k, R, use_of(work - w0)); return R;
+        if (top > stack.data() + stack.size() - 1024) die("list too long"); in_turn(n, sh && n ? me % n : 0, sh, o, [&](int i, bool ask) { return go(way[i], top, ask); }); for (int i = 0; i < n; i++) r[way[i].j] = o[i]; R = make(q, r, me); memo.put(u.k, R, use_of(work - w0)); return R;
     }
     void run(const Tree& X, bool self, Res* out) {            // self: X = F, a window does not count for itself
-        u64* base = (u64*)(((u64)stack.data() + 63) & ~63ull); in_turn(W, me % W, THREADS > 1, out, [&](int o, bool ask) { L b{base, base + 8, 0, nullptr}; if (!self && F_->root[o].eps()) return NONE_; if (!self && F_->rem[o] <= SMAX - CTX * o) b.push(F_->rv[o], F_->at[o] | ONE); return go(X.root[o], 0, o, b, base + 16, SMAX - CTX * o, ask); });
+        u64* base = (u64*)(((u64)stack.data() + 63) & ~63ull); in_turn(W, me % W, THREADS > 1, out, [&](int o, bool ask) { L b{base, base + 8, 0, nullptr}; if (!self && F_->root[o].eps()) return NONE_; if (!self && F_->rem[o] <= SMAX - CTX * o) b.push(F_->rv[o], F_->at[o] | ONE); Way w; w.x = X.root[o]; w.q = 0; w.g = o; w.l = SMAX - CTX * o; w.o = b; look(w); return go(w, base + 16, ask); });
     }
 };
 static std::vector<Filter*> filter;
@@ -483,10 +481,16 @@ static void join_trees(Tree& X, const Tree& Y) {              // X gets the wind
 }
 // ---- numbers of windows
 static struct Counter {                                       // the answers are kept in the memo
-    u64 nodes = 0; static int whole(u64 v, int q) { int n = 0; for (int j = 0; j <= last_of(q); j++) n += !get_nib(v, j); return n; } static u64 id(Res r, int q) { return at_(r) << 20 | (u64)q << 16 | (inner_(r.v) & letters_of(q)); }      // the same block can stand for other letters
+    struct alignas(64) Seen { u64 n = 0; }; std::vector<Seen> seen; u64 nodes = 0; static int whole(u64 v, int q) { int n = 0; for (int j = 0; j <= last_of(q); j++) n += !get_nib(v, j); return n; } static u64 id(Res r, int q) { return at_(r) << 20 | (u64)q << 16 | (inner_(r.v) & letters_of(q)); }      // the same block can stand for other letters
     static Key name(Res r, int q) { Hash h; h.add(id(r, q), 1 << 24); return h.key(); }
-    u64 behind(Res r, int q) { const u32 in = inner_(r.v) & letters_of(q); if (!in) return 0; const Key k = name(r, q); Res a; if (memo.find(k, a)) return a.v; u64 s = 0; int c = 0; for (u32 x = in; x; x &= x - 1, c++) { const Res k = node(at_(r), c); const int q2 = next_q(q, __builtin_ctz(x)); s += whole(k.v, q2) + behind(k, q2); } nodes += c; memo.put(k, Res{s, 0}, use_of(c)); return s; }
-    u64 all(const Tree& X) { u64 s = 0; for (int o = 0; o < W; o++) { const Res r = X.root[o]; if (r.eps()) s++; else if (!r.none()) s += whole(r.v, 0) + behind(r, 0); } return s; }
+    Res behind(Res r, int q, int d, int th, bool ask) {      // d = letters before; the number is in v
+        const u32 in = inner_(r.v) & letters_of(q); if (!in) return Res{0, 0}; const Key k = name(r, q); Res a; const bool sh = THREADS > 1 && d + SHARE <= M; if (memo.known(k, sh, ask, a)) return a; const u64 at = at_(r); int l[16], n = 0; for (u32 x = in; x; x &= x - 1) l[n++] = next_q(q, __builtin_ctz(x));
+        Res o[16]; in_turn(n, sh ? th % n : 0, sh, o, [&](int i, bool ask) { return behind(node(at, i), l[i], d + 1, th, ask); }); u64 s = 0; for (int i = 0; i < n; i++) s += whole(M8[at + i], l[i]) + o[i].v; seen[th].n += n; a = Res{s, 0}; memo.put(k, a, use_of(n)); return a;
+    }
+    u64 all(const Tree& X) {
+        std::vector<u64> out(THREADS); seen.assign(THREADS, {}); parallel([&](int th) { Res o[MAXW + 1]; in_turn(W, th % W, THREADS > 1, o, [&](int i, bool ask) { const Res r = X.root[i]; return r.none() || r.eps() ? Res{0, 0} : behind(r, 0, 0, th, ask); });
+            u64 s = 0; for (int i = 0; i < W; i++) if (const Res r = X.root[i]; !r.none()) s += r.eps() ? 1 : whole(r.v, 0) + o[i].v; out[th] = s; }, X.empty()); for (auto& x : seen) nodes += x.n; return out[0];
+    }
     // windows with 0, 1, 2, ... letters
     static std::vector<u64> by_length(const Tree& X) {
         struct B { u64 p; u8 c, q[16]; }; std::vector<B> b; std::unordered_map<u64, u32> at; auto go = [&](auto&& self, Res r, int q) -> void { const u32 in = inner_(r.v) & letters_of(q); if (!in || !at.emplace(id(r, q), (u32)b.size()).second) return; B x{at_(r), 0, {}}; for (u32 z = in; z; z &= z - 1) x.q[x.c++] = next_q(q, __builtin_ctz(z)); b.push_back(x); for (int i = 0; i < x.c; i++) self(self, node(x.p, i), x.q[i]); };
@@ -498,13 +502,13 @@ static struct Counter {                                       // the answers are
 // ---- mirror images. They are read from left to right, so the windows are read backwards from their ends. A situation = the places in the graph where the windows with this
 // ending can be, each with a list: for every closed colour of the beginning (most recent first) its number among the closed colours of the ending, or 15 if it is not there
 static struct Turner {
-    static constexpr u64 ID = (1ull << 48) - 1, ROOT = ID - 255; static constexpr size_t SPACE = 1ull << 36, BIG = 1 << 17;
+    static constexpr u64 ID = (1ull << 48) - 1, ROOT = ID - 255; static constexpr size_t SPACE = 1ull << 36, BIG = 1 << 11, GIANT = 1 << 18;
     struct Elem { u64 list, x; u64 id() const { return x & ID; } }; struct Edge { u64 x; u64 to() const { return x & ID; } int j() const { return x >> 48 & 255; } int q() const { return x >> 56; } };      // x: place, then letter, then closed colours before the letter
-    struct Raw { u64 of; Edge e; }; struct Item { Res r; u64 id; int q, h; }; struct Mine { std::vector<Raw> raw; std::vector<Item> now, next, ends; u64 used = 0, id = 0, end = 0; Elem* room_ = nullptr; };
-    std::atomic<u64>*tab = nullptr, *last = nullptr, ids{0}; u64* who = nullptr; Edge* edge = nullptr; Elem* wide = nullptr; int most = 0, bits = 0, shift = 64; u64 edges = 0; std::vector<Mine> mine; std::atomic<bool> full{false};      // places have numbers in the order in which they are found; edges that lead to place i: from last[i - 1] to last[i]
+    struct Raw { u64 of; Edge e; }; struct Item { Res r; u64 id; int q, h; }; struct Mine { std::vector<Raw> raw; std::vector<Item> now, next, ends; u64 used = 0, id = 0, end = 0; Elem *room_ = nullptr, *lists[2] = {}; };
+    std::atomic<u64>*tab = nullptr, *last = nullptr, ids{0}; u64* who = nullptr; Edge* edge = nullptr; int most = 0, bits = 0, shift = 64; u64 edges = 0; std::vector<Mine> mine; std::atomic<bool> full{false};      // places have numbers in the order in which they are found; edges that lead to place i: from last[i - 1] to last[i]
     static u64 inc(u64 x) { return x + (0x1111111111111111ull & ~(x & x >> 1 & x >> 2 & x >> 3)); }      // all numbers but 15 + 1
     static u64 dec(u64 x, int k) { auto f = [&](u64 e) { return e - (((e + (127ull - k) * 0x0101010101010101ull) >> 7 & 0x0101010101010101ull) - ((e + 0x7171717171717171ull) >> 7 & 0x0101010101010101ull)); }; return f(x & 0x0f0f0f0f0f0f0f0full) | f(x >> 4 & 0x0f0f0f0f0f0f0f0full) << 4; }      // those above k - 1
-    void open() { most = 36; tab = room<std::atomic<u64>>(8ull << most); who = room<u64>(8ull << most); last = room<std::atomic<u64>>(8ull << most) + 1; edge = room<Edge>(8ull << 38); wide = room<Elem>(16ull << 38); mine = std::vector<Mine>(THREADS); for (auto& m : mine) m.room_ = room<Elem>(SPACE); }
+    void open() { most = 36; tab = room<std::atomic<u64>>(8ull << most); who = room<u64>(8ull << most); last = room<std::atomic<u64>>(8ull << most) + 1; edge = room<Edge>(8ull << 38); mine = std::vector<Mine>(THREADS); for (auto& m : mine) for (Elem** x : {&m.room_, &m.lists[0], &m.lists[1]}) *x = room<Elem>(SPACE); }
     u64 place(Res r, int q, int h, bool& fresh, Mine& m) {
         static constexpr u64 LOW = (1ull << 40) - 1, STEP = 1 << 10; Hash s; s.add(r.v, (u64)r.p << 32 | q << 8 | h); const Key k = s.key(); for (u64 i = k.b >> shift;; i = (i + 1) & ((1ull << bits) - 1)) {
             u64 x = tab[i].load(std::memory_order_acquire); if (!x) { if (m.id == m.end) { m.id = ids.fetch_add(STEP); m.end = m.id + STEP; memset((void*)(last + m.id), 0, STEP * 8); } who[m.id] = k.a; if (tab[i].compare_exchange_strong(x, (k.a & ~LOW) | (m.id + 1), std::memory_order_release, std::memory_order_acquire)) { fresh = true; m.used++; return m.id++; } }
@@ -535,27 +539,43 @@ static struct Turner {
         int letter(Edge e) const { return e.j() ? 0 : m; } Elem step(Edge e) {
             const int j = e.j(), q = e.q(); if (!j) { if (!hd) { const int f = l & 15; dn = l >> 4 | 15ull << 60; if (f != 15) dn = dec(dn, f); hd = true; } return {dn, e.to() | (u64)q << 48}; }
             if (!hu) up = inc(l), hu = true; u64 y = up; if (j <= q) { const u64 lo = (1ull << 4 * (j - 1)) - 1; y = (up & lo) | (up & ~lo) << 4; } return {y, e.to() | (u64)q << 48}; } };
+    static Key name(const Elem* a, size_t n, int qm) { Hash s; u64 x = 0, y = 0; for (size_t i = 0; i < n; i++) { Hash z; z.add(a[i].list, a[i].id()); x += z.a; y += z.b; } s.add(x, y); s.add(n, qm | 1 << 20); return s.key(); }
+    // all lists for the letter before, sorted by letter into t; c = their lengths, done = letters that complete a window. Returns the end
+    Elem* back(const Elem* a, size_t n, int qm, Elem* t, size_t* c, u32& done) const {
+        size_t w[16]; done = 0; std::fill(c, c + 16, 0); for (size_t i = 0; i < n; i++) { const Back b(a[i].list, qm); for (u64 z = last[a[i].id() - 1], e = last[a[i].id()]; z < e; z++) { const int j = b.letter(edge[z]); c[j]++; if (edge[z].to() >= ROOT) done |= 1u << j; } } size_t s = 0; for (int j = 0; j < 16; j++) w[j] = s, s += c[j];
+        for (size_t i = 0; i < n; i++) { Back b(a[i].list, qm); for (u64 z = last[a[i].id() - 1], e = last[a[i].id()]; z < e; z++) t[w[b.letter(edge[z])]++] = b.step(edge[z]); } return t + s;
+    }
     // endings of the mirror images after this beginning, which has d letters and qm closed colours; t = free memory
     Res go(const Elem* a, size_t n, int qm, Elem* t, int d, int th, bool ask) {
-        if (stop) return NONE_; Hash s; { u64 x = 0, y = 0; for (size_t i = 0; i < n; i++) { Hash z; z.add(a[i].list, a[i].id()); x += z.a; y += z.b; } s.add(x, y); s.add(n, qm | 1 << 20); } const Key k = s.key(); Res R; const bool sh = THREADS > 1 && d + SHARE <= M; if (memo.known(k, sh, ask, R)) return R;
-        size_t c[16] = {}, at[17], w[16]; u32 done = 0; for (size_t i = 0; i < n; i++) { const Back b(a[i].list, qm); for (u64 z = last[a[i].id() - 1], e = last[a[i].id()]; z < e; z++) { const int j = b.letter(edge[z]); c[j]++; if (edge[z].to() >= ROOT) done |= 1u << j; } } at[0] = 0; for (int i = 0; i < 16; i++) at[i + 1] = at[i] + c[i]; memcpy(w, at, sizeof w); if (t + at[16] > mine[th].room_ + SPACE / sizeof(Elem)) die("no room for mirror images");
-        for (size_t i = 0; i < n; i++) { Back b(a[i].list, qm); for (u64 z = last[a[i].id() - 1], e = last[a[i].id()]; z < e; z++) t[w[b.letter(edge[z])]++] = b.step(edge[z]); }
-        int l[16], nl = 0; for (int j = 0; j < 16; j++) if (c[j]) l[nl++] = j; Res r[16], o[16]; std::fill(r, r + 16, NONE_); in_turn(nl, sh ? th % nl : 0, sh, o, [&](int i, bool ask) { const int j = l[i]; return done >> j & 1 ? EPS : go(t + at[j], c[j], next_q(qm, j), t + at[16], d + 1, th, ask); });
+        if (stop) return NONE_; const Key k = name(a, n, qm); Res R; const bool sh = THREADS > 1 && d + SHARE <= M; if (memo.known(k, sh, ask, R)) return R; size_t c[16], at[16]; u32 done; Elem* const end = back(a, n, qm, t, c, done); if (end > mine[th].room_ + SPACE / sizeof(Elem)) die("no room for mirror images");
+        int l[16], nl = 0; for (int j = 0; j < 16; j++) { at[j] = j ? at[j - 1] + c[j - 1] : 0; if (c[j]) l[nl++] = j; } Res r[16], o[16]; std::fill(r, r + 16, NONE_); in_turn(nl, sh ? th % nl : 0, sh, o, [&](int i, bool ask) { const int j = l[i]; return done >> j & 1 ? EPS : go(t + at[j], c[j], next_q(qm, j), end, d + 1, th, ask); });
         for (int i = 0; i < nl; i++) r[l[i]] = o[i]; const Res x = make(qm, r, th); memo.put(k, x, 3); return x;
     }
-    // the same for a long list, called by one thread only: all threads write the lists for the next letter together
-    Res big(const Elem* a, size_t n, int qm, Elem* t, int d) {
-        if (stop) return NONE_; std::vector<u64> sum(n + 1, 0); for (size_t i = 0; i < n; i++) sum[i + 1] = sum[i] + last[a[i].id()] - last[a[i].id() - 1]; const u64 E = sum[n]; const bool small = E < 20000; std::vector<std::array<size_t, 17>> c(THREADS + 1); for (auto& x : c) x.fill(0); std::atomic<u32> done{0};
-        auto each = [&](u64 f, u64 e, auto g) { for (size_t i = std::upper_bound(sum.begin(), sum.end(), f) - sum.begin() - 1; f < e; i++) { Back b(a[i].list, qm); const u64 z0 = last[a[i].id() - 1]; for (const u64 z1 = std::min(e, sum[i + 1]); f < z1; f++) g(b, edge[z0 + f - sum[i]]); } };
-        pieces(E, small, [&](u64 f, u64 e, int th) { u32 d = 0; auto& x = c[th]; each(f, e, [&](Back& b, Edge y) { const int j = b.letter(y); x[j]++; if (y.to() >= ROOT) d |= 1u << j; }); done |= d; });
-        size_t at[17], len[16], s = 0; for (int j = 0; j < 16; j++) { at[j] = s; for (int th = 0; th < THREADS; th++) { const size_t x = c[th][j]; c[th][j] = s; s += x; } len[j] = s - at[j]; } at[16] = s;
-        pieces(E, small, [&](u64 f, u64 e, int th) { auto& x = c[th]; each(f, e, [&](Back& b, Edge y) { t[x[b.letter(y)]++] = b.step(y); }); });
-        Res r[16]; std::fill(r, r + 16, NONE_); int l[16], nl = 0; for (int j = 0; j < 16; j++) if (len[j]) { if (done >> j & 1) r[j] = EPS; else if (len[j] > BIG) r[j] = big(t + at[j], len[j], next_q(qm, j), t + s, d + 1); else l[nl++] = j; }
-        std::vector<std::array<Res, 16>> out(THREADS); const bool alone = THREADS == 1 || edges < 2000; parallel([&](int th) { in_turn(nl, nl ? th % nl : 0, !alone, out[th].data(), [&](int i, bool ask) { return go(t + at[l[i]], len[l[i]], next_q(qm, l[i]), mine[th].room_, d + 1, th, ask); }); }, alone); for (int i = 0; i < nl; i++) r[l[i]] = out[0][i]; return make(qm, r, 0);
+    // Long lists. All of them with the same number of letters are done together: each is taken by one thread (the longest by all threads together), the short lists that follow are
+    // solved at once, the long ones wait for the next turn. Then the answers go back
+    struct Long { const Elem* a; size_t n; int qm; std::array<Res, 16> r; std::array<int, 16> kid; Res x; };
+    void sorted(Long& L, const size_t* c, u32 done, Elem* t, int d, int th, std::vector<Long>& next, std::unordered_map<u64, int>& have, std::mutex& mx) {      // t = its lists for the next letter
+        L.r.fill(NONE_); L.kid.fill(-1); for (int j = 0; j < 16; t += c[j], j++) if (c[j]) {
+            const int q = next_q(L.qm, j); if (done >> j & 1) { L.r[j] = EPS; continue; } if (c[j] < BIG) { L.r[j] = go(t, c[j], q, mine[th].room_, d + 1, th, false); continue; }
+            const Key k = name(t, c[j], q); std::lock_guard<std::mutex> g(mx); const auto [it, fresh] = have.emplace(k.a ^ rol(k.b, 32), (int)next.size()); if (fresh) next.push_back({t, c[j], q, {}, {}, NONE_}); L.kid[j] = it->second;
+        }
     }
     void run(const Tree& A, Tree& X) {                        // X = mirror images of the windows of A
         int b = std::max(10 + 32 - __builtin_clz(THREADS), bits - 1); while (!look(A, b)) if (++b > most) die("table for mirror images full"); X.clear(); if (stop) return; std::vector<Elem> top[MAXW + 1]; for (auto& m : mine) for (auto& x : m.ends) top[x.h].push_back({~0ull, x.id | (u64)x.q << 48});
-        for (int h = 0; h < W; h++) if (!top[h].empty()) X.root[h] = big(top[h].data(), top[h].size(), 0, wide, 0); X.fix(); if (edges > 1 << 26) madvise((void*)edge, edges * 8, MADV_DONTNEED), madvise((void*)wide, edges * 64, MADV_DONTNEED);
+        std::vector<std::vector<Long>> turn(1); for (int h = 0; h < W; h++) turn[0].push_back({top[h].data(), top[h].size(), 0, {}, {}, NONE_}); const bool alone = edges < 2000; std::vector<Elem*> at(THREADS);
+        for (int d = 0; !turn[d].empty() && !stop; d++) {     // d letters
+            turn.emplace_back(); auto &now_ = turn[d], &next = turn[d + 1]; std::unordered_map<u64, int> have; std::mutex mx; for (int t = 0; t < THREADS; t++) at[t] = mine[t].lists[d & 1]; std::vector<size_t> order(now_.size()); for (size_t i = 0; i < order.size(); i++) order[i] = i; std::sort(order.begin(), order.end(), [&](size_t x, size_t y) { return now_[x].n > now_[y].n; }); size_t huge = 0;
+            for (; THREADS > 1 && huge < order.size() && now_[order[huge]].n > GIANT; huge++) {
+                Long& L = now_[order[huge]]; std::vector<u64> sum(L.n + 1, 0); for (size_t i = 0; i < L.n; i++) sum[i + 1] = sum[i] + last[L.a[i].id()] - last[L.a[i].id() - 1]; const u64 E = sum[L.n]; std::vector<std::array<size_t, 16>> c(THREADS); std::atomic<u32> done{0}; Elem* const t = at[0]; at[0] += E;
+                auto each = [&](u64 f, u64 e, auto g) { for (size_t i = std::upper_bound(sum.begin(), sum.end(), f) - sum.begin() - 1; f < e; i++) { Back b(L.a[i].list, L.qm); const u64 z0 = last[L.a[i].id() - 1]; for (const u64 z1 = std::min(e, sum[i + 1]); f < z1; f++) g(b, edge[z0 + f - sum[i]]); } };
+                pieces(E, false, [&](u64 f, u64 e, int th) { u32 y = 0; auto& x = c[th]; x.fill(0); each(f, e, [&](Back& b, Edge w) { const int j = b.letter(w); x[j]++; if (w.to() >= ROOT) y |= 1u << j; }); done |= y; });
+                size_t len[16], s = 0; for (int j = 0; j < 16; j++) { len[j] = 0; for (int th = 0; th < THREADS; th++) { const size_t x = c[th][j]; c[th][j] = s; s += x; len[j] += x; } }
+                pieces(E, false, [&](u64 f, u64 e, int th) { auto& x = c[th]; each(f, e, [&](Back& b, Edge w) { t[x[b.letter(w)]++] = b.step(w); }); }); sorted(L, len, done, t, d, 0, next, have, mx);
+            }
+            tasks(order.size() - huge, [&](size_t i, int th) { Long& L = now_[order[huge + i]]; size_t c[16]; u32 done; Elem* const t = at[th]; at[th] = back(L.a, L.n, L.qm, t, c, done); sorted(L, c, done, t, d, th, next, have, mx); }, alone);
+        }
+        for (int d = turn.size() - 2; d >= 0; d--) tasks(turn[d].size(), [&](size_t i, int th) { Long& L = turn[d][i]; for (int j = 0; j < 16; j++) if (L.kid[j] >= 0) L.r[j] = turn[d + 1][L.kid[j]].x; L.x = make(L.qm, L.r.data(), th); }, turn[d].size() < 100);
+        for (int h = 0; h < W; h++) X.root[h] = turn[0][h].x; X.fix(); if (edges > 1 << 26) { madvise((void*)edge, edges * 8, MADV_DONTNEED); for (auto& m : mine) for (Elem* x : {m.room_, m.lists[0], m.lists[1]}) madvise((void*)x, SPACE, MADV_DONTNEED); }
     }
 } turner;
 // ---- a new store without what is not used any more
@@ -646,14 +666,14 @@ int main(int argc, char** argv) {
         else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("save="))) savef = v; else if ((v = val("resume="))) resume = v; else if ((v = val("keep="))) keep = atoi(v); else if ((v = val("list="))) listf = v; else if ((v = val("plan="))) planf = v, keep = true; else if ((v = val("mem="))) mem = atof(v); else if ((v = val("free="))) spare = atof(v); else if ((v = val("hours="))) hours = atof(v);
         else if ((v = val("log="))) logs = atoi(v); else if ((v = val("memo="))) mb = atoi(v); else if ((v = val("table="))) tb = atoi(v); else if ((v = val("half="))) HALF = atoi(v); else { fprintf(stderr, "unknown option %s\n", a); return 2; } }
     if (W < 2 || W > MAXW || K < W || K > MAXK || THREADS < 1) die("sizes out of range"); setvbuf(stdout, nullptr, _IOLBF, 0); letters_for(K + 1); store.open(tb, 36); memo.open(mb); pool.open(THREADS); for (int i = 0; i < THREADS; i++) walk.push_back(new Walk), walk[i]->me = i, filter.push_back(new Filter), filter[i]->me = i; turner.open();
-    setup(last); if (!from) from = last; bool won = false; int rounds = 0, r0 = 1; double tl[10] = {}, tz = 0; auto lap = [&](int i) { const double t = now(); if (i) tl[i] += t - tz; tz = t; }; double tw = 0, tu = 0, tc = 0, saved = 0; Stat total; u64 before = 1 << 14, before1 = 1 << 14; auto big = [](u64 x) { return (unsigned long long)x; };
-    if (resume) { load_state(resume, from, r0); before = before1 = 1ull << 40; printf("%s: size %d, round %d, %llu windows\n", resume, from, r0, big(counter.all(T) + counter.all(N))); if (from > last) die("the file is past this limit"); }
+    setup(last); if (!from) from = last; bool won = false; int rounds = 0, r0 = 1; double tl[10] = {}, tz = 0; auto lap = [&](int i) { const double t = now(); if (i) tl[i] += t - tz; tz = t; }; double tw = 0, tu = 0, tc = 0, saved = 0; Stat total; auto big = [](u64 x) { return (unsigned long long)x; };
+    if (resume) { load_state(resume, from, r0); printf("%s: size %d, round %d, %llu windows\n", resume, from, r0, big(counter.all(T) + counter.all(N))); if (from > last) die("the file is past this limit"); }
     std::thread([=] { for (;; usleep(200000)) { if (mem && resident() > mem * 1e9) stop = 1; if (hours && now() > hours * 3600) stop = 2; if (free_memory() < spare * 1e9) stop = 3; } }).detach();
     for (int s = from; s <= last && !won; s++) {
         setup(s); T.fix(); N.fix();
         for (int r = r0;; r++) {
             rounds++; r0 = 1; const Tree T0 = T, N0 = N; const double t0 = now(); LEAST = std::min(T.least, N.least); LEASTNEW = N.least; memo.start(r == 1 ? Memo::FULL_WALK : Memo::WALK);
-            std::vector<std::array<Res, MAXW + 1>> out(THREADS); parallel([&](int th) { walk[th]->run(r == 1, out[th].data()); }); Tree k; for (int o = 0; o < W; o++) k.root[o] = out[0][o]; k.fix(); Stat st; for (auto w : walk) st.add(w->st); total.add(st); before = st.asked; if (r == 1) before1 = st.asked;
+            std::vector<std::array<Res, MAXW + 1>> out(THREADS); parallel([&](int th) { walk[th]->run(r == 1, out[th].data()); }); Tree k; for (int o = 0; o < W; o++) k.root[o] = out[0][o]; k.fix(); Stat st; for (auto w : walk) st.add(w->st); total.add(st);
             const double t1 = now(); lap(0); without(k, T, false); without(k, N, false); lap(1); if (HALF && !k.empty() && !k.win()) { without(k, k, true); lap(2); Tree m; memo.start(Memo::MIRROR); turner.run(k, m); lap(3); join_trees(k, m); lap(4); }
             if (r == 1) { Tree q; Walk::immediate(s == from && !resume ? 0 : s, s, q); without(q, T, false); join_trees(k, q); }
             if (k.win() && !stop) { won = true; join_trees(T, N); if (keep) kept.push_back(k); N = k; break; }

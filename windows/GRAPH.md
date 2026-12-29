@@ -17,10 +17,10 @@ g++ -O2 -march=native -std=c++17 -pthread graph.cpp -o graph          # needs a 
 
 | question | smallest windows | `tree.cpp` | `graph.cpp` | memory |
 |---|---|---|---|---|
-| 5 9 `ends=17` | 1,550,650 | 4.0 s | 4.6 s | 0.4 GB |
-| 7 12 `ends=17` | 4,515,755 | 8.1 s | 5.9 s | 0.5 GB |
-| 6 11 `ends=21` | 25,631,759 | 18 s | 2.2 s | 0.4 GB |
-| 6 11 `ends=22` | 156,602,306 | 100 s | 12 s | 1.1 GB (`tree.cpp` 4.3) |
+| 5 9 `ends=17` | 1,550,650 | 4.0 s | 3.9 s | 0.4 GB |
+| 7 12 `ends=17` | 4,515,755 | 8.1 s | 4.8 s | 0.5 GB |
+| 6 11 `ends=21` | 25,631,759 | 18 s | 1.7 s | 0.4 GB |
+| 6 11 `ends=22` | 156,602,306 | 100 s | 10 s | 1.1 GB (`tree.cpp` 4.3) |
 | 8 14 `ends=20` | 34,786,469 | not run | 1.7 s | 0.4 GB |
 | 8 14 `ends=21` | 234,587,794 | not run | 21 s | 1.0 GB |
 
@@ -69,11 +69,14 @@ From a plan to a strategy file or a proof, with the programs of branch `claude/p
   about as many situations as nodes, and it is 30 times faster than turning the windows one by one.
 - **Boards that contain a stored window** are not left out during the walk (more situations are equal that way) but afterwards, again on nodes.
 - **Threads.** All threads do the same walk, each in another order. A situation on which a thread works is marked, the others do something else first.
+  Nobody waits and nothing is locked: an answer carries its own name and a check number, so a half-written one is never read. With 144 threads the walk
+  looks at 3% more situations than with one.
+- **Long lists of places** (mirror images) are done length by length, each by one thread, the very long ones by all threads together.
 
 ## What was checked
 
-- The numbers of 11 known questions (4 7, 5 9, 6 10, 7 12; `ends=` and `board=`), with 1 to 4 threads, with g++ 13 and with g++ 15.2 `-O3 -march=skylake-avx512`.
-- 5 9 `ends=17`: the same 1,550,650 windows as `tree.cpp`, one by one, also after a stop and `resume=`.
+- The numbers of 11 known questions (4 7, 5 9, 6 10, 7 12; `ends=` and `board=`), with 1, 4 and 72 threads, with g++ 13 and with g++ 15.2 `-O3 -march=skylake-avx512`; also with a table that gets full on the way.
+- 5 9 `ends=17`: the same 1,550,650 windows as `tree.cpp`, one by one. 6 11 `ends=22` after a stop and `resume=`: the same total.
 - 6 11 `ends=21`, 7 12 `ends=17` and 8 14 `ends=19`: the same numbers of every length as `tree.cpp`; 6 11 `ends=22`: the same total. What is larger is known only from this program.
 - The wins 4 7 (`ends=9`), 6 10 (`ends=13`) and 8 13 (`ends=16`): `check_proof` and `check_strategy` accept what comes out of `plan=`.
 
