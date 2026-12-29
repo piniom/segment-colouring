@@ -2,6 +2,17 @@
 
 Can Builder force `C` colours with cliques of at most `omega`? Written by Claude, 29 December 2026. **Not reviewed by a person.**
 
+## Result: cliques of 8, 13 colours
+
+Builder forces 13 colours with cliques of 8 (found on 29 December 2026; 12 = 3/2 * 8 was the known bound, and board 13 is a loss).
+At most 16 intervals on the board and 166 inserts, 131,994 positions in the file. Accepted by `check_strategy.py` and by
+`cxx/strategy_check`. About 100 seconds on 4 cores:
+
+```bash
+./win3 8 13 4 ends=16 from=13 slots=25 words=25 order=o813.ord
+./proof o813.ord 8_13.strategy && python3 check_strategy.py 8_13.strategy
+```
+
 ## Idea
 
 A board is a word: every interval gives a left end and, later, a right end. Intervals close in the order in which they
@@ -39,22 +50,23 @@ for f in win2 win3 count front proof dump; do g++ -O3 -march=native -std=c++17 -
 - `from=S0`: do size S0 first, clean up, then go up one by one. Best for large limits.
 - `slots=`, `words=`: log2 of the first table size and of the filter size. The table grows by itself at 75%.
 - `passes=0`: stop after the first phase. Enough when only a win is wanted; prints `has no win yet`.
-- `order=FILE`: windows in order of discovery, for `proof`. Use it without `from=` and with enough `slots=`, because the
-  clean-up loses the order.
+- `order=FILE`: windows in order of discovery, for `proof`. In `win2` use it without `from=` and with enough `slots=`, because the
+  clean-up loses the order. `win3` keeps a list of everything it finds, so there it works with `from=` and with passes (not with `load=`).
 
-`win3` takes the same options and three more:
+`win3` takes the same options and four more:
 
 - `save=FILE`: writes the smallest windows after every size and every pass, not only at the end. On SIGTERM or Ctrl-C it cleans up,
   saves and stops.
 - `load=FILE`: starts from a saved file with the same omega, C and kind of size, and goes on one size higher (or repeats the last
   size when the file is at the limit already). `ends=17 load=e16.win` is the normal way to go one step further.
+- `add=FILE`: windows from another search (any limit) join a set that is already closed at this limit; only what they change is tried.
 - `delta=0`: every pass tries everything again, as in `win2`. Without it only the first pass does. A later pass tries only inserts in
   which a window can take part that was found since the last pass began. Same numbers as `win2` on 5 9 at 15, 16 and 17, 6 10 at 12, 7 12 at 15.
 
 A win as a strategy file:
 
 ```bash
-./win2 6 10 4 ends=13 slots=22 words=22 order=o610.ord && ./proof o610.ord 6_10.strategy && python3 check_strategy.py 6_10.strategy
+./win3 6 10 4 ends=13 from=10 order=o610.ord && ./proof o610.ord 6_10.strategy && python3 check_strategy.py 6_10.strategy
 ```
 
 ## Test numbers
@@ -69,10 +81,15 @@ Any faster version must give the same numbers of smallest windows (last line of 
 | `win2 5 9 4 ends=15` | LOSES | 85,516 = 8:23 9:16 10:107 11:1012 12:2497 13:11272 14:23857 15:46732 |
 | `win3 5 9 4 ends=16 slots=22 words=22` (win2 does not end here) | LOSES | 405,623 = 8:24 9:30 10:261 11:1174 12:3649 13:15184 14:43098 15:91120 16:251083 |
 | `win2 5 9 4 ends=17 slots=25 words=24` | LOSES, 190 s | 1,550,650 = 8:26 9:38 10:310 11:1430 12:4537 13:20392 14:57855 15:165338 16:407040 17:893684 |
+| `win3 5 9 4 ends=18 slots=25 words=25` | LOSES, 6 min | 7,810,985 = 7:2 8:27 9:58 10:349 11:1796 12:5798 13:24140 14:80909 15:219132 16:797969 17:1691428 18:4989377 |
 | `win2 5 9 4 board=10` / `11` / `12` | LOSES | 78 / 35,071 / 622,901 (30 s) |
+| `win3 5 9 4 board=13 slots=26 words=26` | LOSES, 37 min | 17,164,416 |
 | `win2 7 12 4 ends=13` / `14` / `15` / `16` | LOSES | 9,660 / 32,638 / 129,498 / 577,696 |
+| `win3 8 13 4 ends=13` / `14` / `15` / `16` | LOSES, LOSES, LOSES, WINS | 41,798 / 259,232 / 805,989 / - |
+| `win3 8 14 4 ends=16` | LOSES | 119,171 |
 
-`count <board 12 file> 9 4` must give 5:3 6:253 7:6313 8:118105 9:2100195, the numbers of the older solver `big.cpp`.
+`count <board 12 file> 9 4` must give 5:3 6:253 7:6313 8:118105 9:2100195, and the board 13 file 4:5 5:99 6:1698 7:27181 8:419351
+9:6579386. These are the numbers of the older solver `big.cpp`, which works in a different way.
 Times are for 4 cores (Xeon, 2.1 GHz).
 
 ## Where time and memory go
@@ -93,9 +110,15 @@ Measured on `5 9 ends=16` and `ends=17`, one pass over all windows:
 
 ## Growth, cliques of 5 with 9 colours
 
-| end points | 12 | 13 | 14 | 15 | 16 | 17 |
-|---|---|---|---|---|---|---|
-| smallest windows | 632 | 4,274 | 27,319 | 85,516 | 405,623 | 1,550,650 |
-| share of all windows with 12 end points that win | 0.37% | 0.71% | 0.78% | 0.85% | 1.23% | 1.47% |
+| end points | 12 | 13 | 14 | 15 | 16 | 17 | 18 |
+|---|---|---|---|---|---|---|---|
+| smallest windows | 632 | 4,274 | 27,319 | 85,516 | 405,623 | 1,550,650 | 7,810,985 |
+| share of all windows with 12 end points that win | 0.37% | 0.71% | 0.78% | 0.85% | 1.23% | 1.47% | 1.93% |
 
-All of these are losses for Builder. From 17 on the number grows by about 4 per step.
+All of these are losses for Builder. From 17 on the number of windows grows by 4 to 5 per step.
+
+## Forward search (work in progress)
+
+`goal.cpp` starts from a small window and searches forward, best first, with a file of stored windows as known wins. Every win it
+proves is cut down to a smallest window and stored at once. `model_5_9.txt` is a rule for the odds of a win, fitted by `fitv.py`
+on positions with known answers. It needs `-DNKID=8` for up to 9 colours and `-DNKID=12` for up to 13.

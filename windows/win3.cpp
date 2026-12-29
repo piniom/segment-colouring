@@ -26,7 +26,8 @@ using u64 = uint64_t; using u32 = uint32_t; using u16 = uint16_t; using u8 = uin
 
 static constexpr int MAXW = 8, MAXK = 14, MAXM = 30;
 static int W, K, M, THREADS = 1;                              // largest clique, colours of the Algorithm, longest window (end points)
-static bool TRIM = true, DELTA = false, NEWS = false;          // DELTA: only what a new window takes part in; NEWS: keep a list of new windows
+static bool TRIM = true, DELTA = false, NEWS = false, LOG = false;      // DELTA: only what a new window takes part in; NEWS: keep a list of new windows; LOG: keep all windows in order of discovery
+static std::atomic<u32> clock_{0};
 static bool ONEFIT = false;                                   // the filter answers for the full size only (goal-directed search)
 static int MULT = 99, MINCOL = 0, FROMSIZE = 0;                // optional: store only windows in which no colour occurs more than MULT times, with at least MINCOL colours (from size FROMSIZE on)
 static int SA = 1, SB = 0, SMAX, CTX, WO, WC, NCAP = 99;      // size: weights of an open interval at the left cut, a left end, a right end; NCAP: most intervals in a window
@@ -100,13 +101,13 @@ static int size_of(const Word& w) { int s = CTX * w.o; for (int i = 0; i < w.m; 
 // stored window of size at most fit comes out. All letters of one question lie in one 64-bit word.
 struct Store {
     std::atomic<int> least{99};                                // smallest size of a window in it
-    u64* t = nullptr; u64 lines = 0; std::atomic<u64> count{0}; std::atomic<u64>* f = nullptr; u64 words = 0; std::atomic<u64> marks{0}; u32* seq = nullptr; std::atomic<u32> clock{0};
+    u64* t = nullptr; u64 lines = 0; std::atomic<u64> count{0}; std::atomic<u64>* f = nullptr; u64 words = 0; std::atomic<u64> marks{0};
     void drop() { if (t) munmap(t, lines * 64 + 64); if (f) munmap(f, words * 8 + 64); t = nullptr; f = nullptr; least = 99; }
     void lower(int s) { int l = least.load(); while (s < l && !least.compare_exchange_weak(l, s)) {} }
     void reset(u64 slots, u64 w) { drop(); lines = slots / 8; t = (u64*)big_alloc(lines * 64 + 64); words = w; f = (std::atomic<u64>*)big_alloc(w * 8 + 64); count = 0; marks = 0; }
     u64* line(u64 k) const { return t + ((u64)((u128)mix(k) * lines >> 64)) * 8; }
     bool has(u64 k) const { for (u64* p = line(k);;) { for (int i = 0; i < 8; i++) { u64 x = __atomic_load_n(p + i, __ATOMIC_RELAXED); if (x == k) return true; if (!x) return false; } p += 8; if (p == t + lines * 8) p = t; } }
-    bool insert(u64 k) { u32 now = seq ? clock.fetch_add(1) : 0; for (u64* p = line(k);;) { for (int i = 0; i < 8; i++) { u64 x = __atomic_load_n(p + i, __ATOMIC_RELAXED); if (!x && __atomic_compare_exchange_n(p + i, &x, k, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { if (seq) seq[p + i - t] = now; count.fetch_add(1, std::memory_order_relaxed); return true; } if (x == k) return false; } p += 8; if (p == t + lines * 8) p = t; } }
+    bool insert(u64 k) { for (u64* p = line(k);;) { for (int i = 0; i < 8; i++) { u64 x = __atomic_load_n(p + i, __ATOMIC_RELAXED); if (!x && __atomic_compare_exchange_n(p + i, &x, k, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { count.fetch_add(1, std::memory_order_relaxed); return true; } if (x == k) return false; } p += 8; if (p == t + lines * 8) p = t; } }
     struct Ask { u64 at; u8 b, d1, d2; };
     Ask ask(u64 key, int fit) const { u64 h = mix(key ^ (u64)(fit + 1) << 58) * 0x9E3779B97F4A7C15ull; h ^= h >> 31; return {(u64)((u128)h * words >> 64), (u8)(h & 63), (u8)(1 + (h >> 6 & 31)), (u8)(33 + (h >> 11 & 15) + (h >> 15 & 15))}; }
     void fetch(const Ask& q) const { __builtin_prefetch(&f[q.at]); }
@@ -132,7 +133,7 @@ struct Stats { u64 worked = 0, stale = 0, pairs = 0, classes = 0, nodes = 0, ste
 
 struct Live { Cur c; u32 mask; };                             // window that can still become a stored one, letters that can follow
 struct Worker {
-    Stats st; std::vector<u64> buf[NQ]; const Store* T = &S_; std::vector<u64> news;      // T: the store that is asked; news: windows found since the last pass began
+    Stats st; std::vector<u64> buf[NQ]; const Store* T = &S_; std::vector<u64> news; std::vector<std::pair<u32, u64>> diary;      // T: the store that is asked; news: windows found since the last pass began
     struct Cls { u8 id; bool fresh; int n; Live l[MAXM + 4]; };
     struct Level { int nb, nc; Live bare[MAXM + 4]; Cls cls[MAXK + 2]; }; std::vector<Level> level = std::vector<Level>(MAXM + 6);
     // the word with the insert: intervals in order of opening
@@ -342,7 +343,7 @@ struct Worker {
     }
     static Word canon(const Word& a) { Word r = a; int nm[16], u = 0; std::fill(nm, nm + 16, -1); for (int i = 0; i < a.o; i++) nm[i] = u++; for (int i = 0; i < a.m; i++) if (a.a[i] >= 0) { int c = a.a[i]; if (nm[c] < 0) nm[c] = u++; r.a[i] = nm[c]; } return r; }
     void store(const Word& r, u64 k) {
-        if (!S_.insert(k)) return; st.found++; S_.add_marks(r); int s = size_of(r); S_.lower(s);
+        const u32 now = LOG ? clock_.fetch_add(1) : 0; if (!S_.insert(k)) return; if (LOG) diary.push_back({now, k}); st.found++; S_.add_marks(r); int s = size_of(r); S_.lower(s);
         if (NEWS) news.push_back(k); s = level_of(s, r.m); buf[s].push_back(DELTA ? k | FULL : k); if (buf[s].size() >= 64) flush(s);
     }
     void flush(int s) { if (buf[s].empty()) return; Queue& q = queue_[s]; { std::lock_guard<std::mutex> g(q.mu); waiting_ += (long long)buf[s].size(); q.keys += buf[s].size(); q.chunks.push_back(std::move(buf[s])); } q.n++; buf[s].clear(); }
@@ -385,11 +386,11 @@ struct Worker {
 #include <csignal>
 static volatile std::sig_atomic_t signal_ = 0;
 int main(int argc, char** argv) {
-    if (argc < 5) { fprintf(stderr, "usage: win3 <omega> <C> <threads> board=N | ends=M | size=A,B,S  [cap=N] [from=S0] [load=FILE] [save=FILE] [passes=P] [letters=L] [slots=lg] [words=lg] [order=FILE] [log=seconds] [delta=0/1]\n"); return 2; }
-    W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); std::string save, order, load; int lg = 20, lw = 20, from = 0, most = 100, letters = 0; double every = 30; bool use_delta = true;
+    if (argc < 5) { fprintf(stderr, "usage: win3 <omega> <C> <threads> board=N | ends=M | size=A,B,S  [cap=N] [from=S0] [load=FILE] [add=FILE] [save=FILE] [passes=P] [letters=L] [slots=lg] [words=lg] [order=FILE] [log=seconds] [delta=0/1]\n"); return 2; }
+    W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); std::string save, order, load, add; int lg = 20, lw = 20, from = 0, most = 100, letters = 0; double every = 30; bool use_delta = true;
     for (int i = 4; i < argc; i++) { std::string a = argv[i]; auto val = [&](const char* k) -> const char* { size_t n = strlen(k); return a.compare(0, n, k) == 0 ? a.c_str() + n : nullptr; }; const char* v;
         if ((v = val("board="))) { SA = 0; SB = 1; SMAX = atoi(v) - 1; } else if ((v = val("ends="))) { SA = 1; SB = 0; SMAX = atoi(v); } else if ((v = val("size="))) { if (sscanf(v, "%d,%d,%d", &SA, &SB, &SMAX) != 3) return 2; }
-        else if ((v = val("cap="))) NCAP = atoi(v) - 1; else if ((v = val("slots="))) lg = atoi(v); else if ((v = val("words="))) lw = atoi(v); else if ((v = val("save="))) save = v; else if ((v = val("load="))) load = v; else if ((v = val("letters="))) letters = atoi(v); else if ((v = val("delta="))) use_delta = atoi(v); else if ((v = val("trim="))) TRIM = atoi(v); else if ((v = val("from="))) from = atoi(v); else if ((v = val("mult="))) MULT = atoi(v); else if ((v = val("mincol="))) MINCOL = atoi(v); else if ((v = val("fsize="))) FROMSIZE = atoi(v); else if ((v = val("passes="))) most = atoi(v); else if ((v = val("order="))) order = v; else if ((v = val("log="))) every = atof(v); else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; } }
+        else if ((v = val("cap="))) NCAP = atoi(v) - 1; else if ((v = val("slots="))) lg = atoi(v); else if ((v = val("words="))) lw = atoi(v); else if ((v = val("save="))) save = v; else if ((v = val("load="))) load = v; else if ((v = val("add="))) add = v; else if ((v = val("letters="))) letters = atoi(v); else if ((v = val("delta="))) use_delta = atoi(v); else if ((v = val("trim="))) TRIM = atoi(v); else if ((v = val("from="))) from = atoi(v); else if ((v = val("mult="))) MULT = atoi(v); else if ((v = val("mincol="))) MINCOL = atoi(v); else if ((v = val("fsize="))) FROMSIZE = atoi(v); else if ((v = val("passes="))) most = atoi(v); else if ((v = val("order="))) order = v; else if ((v = val("log="))) every = atof(v); else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; } }
     CTX = SB; WC = SA; WO = SA + SB; if (WO < 1 || W > MAXW || K > MAXK || SMAX > 60) return 2;
     // longest window: with o open intervals at the left cut and r at the right cut
     M = letters; for (int o = 0; o < W; o++) for (int r = 0; r < W; r++) for (int up = 0; up <= MAXM; up++) { int down = o + up - r; if (down >= 0 && up + down <= MAXM + 8 && CTX * o + WO * up + WC * down <= SMAX && o + up <= NCAP) M = std::max(M, up + down); }
@@ -399,13 +400,16 @@ int main(int argc, char** argv) {
     std::vector<std::vector<u64>> keep(THREADS);              // the smallest windows, spread over the threads
     auto write = [&](const std::string& file, const std::vector<std::vector<u64>>& r) { std::string part = file + ".part"; FILE* o = fopen(part.c_str(), "wb"); if (!o) { printf("  cannot write %s\n", part.c_str()); return; } u64 n = 0; for (auto& k : r) n += k.size(); u64 h[8] = {(u64)W, (u64)K, (u64)M, (u64)SA, (u64)SB, (u64)SMAX, (u64)NCAP, n}; bool ok = fwrite(h, 8, 8, o) == 8; for (auto& k : r) ok &= fwrite(k.data(), 8, k.size(), o) == k.size(); ok &= !fclose(o); if (ok) ok = !rename(part.c_str(), file.c_str()); printf("  %s %s: %llu windows, size %d, %.1fs\n", ok ? "saved" : "COULD NOT SAVE", file.c_str(), (unsigned long long)n, SMAX, secs()); fflush(stdout); };
     // a saved file: the same omega, C and kind of size, any limit. The numbers of windows depend on M, so they are made again.
-    u64 loaded = 0; if (!load.empty()) {
-        FILE* in = fopen(load.c_str(), "rb"); u64 h[8]; if (!in || fread(h, 8, 8, in) != 8 || (int)h[0] != W || (int)h[1] != K || (int)h[3] != SA || (int)h[4] != SB || (int)h[5] > last || (int)h[6] > NCAP) { fprintf(stderr, "%s does not fit\n", load.c_str()); return 2; }
+    auto read = [&](const std::string& file, std::vector<std::vector<u64>>& to, u64* h, u64& all) {      // windows of size at most last
+        FILE* in = fopen(file.c_str(), "rb"); if (!in || fread(h, 8, 8, in) != 8 || (int)h[0] != W || (int)h[1] != K) { fprintf(stderr, "%s does not fit\n", file.c_str()); return false; }
         const int mine = M; std::vector<u64> k(1 << 22); std::vector<Word> w(k.size());
-        for (u64 n; (n = fread(k.data(), 8, k.size(), in)) > 0; loaded += n) { M = h[2]; build_tables(); parallel(n, 4096, [&](int, u64 a, u64 b) { for (u64 i = a; i < b; i++) unrank(k[i], w[i]); }); M = mine; build_tables(); parallel(n, 4096, [&](int t, u64 a, u64 b) { for (u64 i = a; i < b; i++) keep[t].push_back(rank_word(w[i])); }); }
-        fclose(in); if (loaded != h[7]) { fprintf(stderr, "%s is cut off\n", load.c_str()); return 2; } from = std::min(last, std::max<int>(from, h[5] + ((int)h[5] < last))); printf("  loaded %llu windows of size at most %d, %.1fs\n", (unsigned long long)loaded, (int)h[5], secs()); fflush(stdout);
+        for (u64 n; (n = fread(k.data(), 8, k.size(), in)) > 0; all += n) { M = h[2]; build_tables(); parallel(n, 4096, [&](int, u64 a, u64 b) { for (u64 i = a; i < b; i++) unrank(k[i], w[i]); }); M = mine; build_tables(); parallel(n, 4096, [&](int t, u64 a, u64 b) { for (u64 i = a; i < b; i++) if (size_of(w[i]) <= last && w[i].m <= M) to[t].push_back(rank_word(w[i])); }); }
+        fclose(in); if (all != h[7]) { fprintf(stderr, "%s is cut off\n", file.c_str()); return false; } return true;
+    };
+    u64 loaded = 0; if (!load.empty()) {
+        u64 h[8]; if (!read(load, keep, h, loaded)) return 2; if ((int)h[3] != SA || (int)h[4] != SB) h[5] = 0;       // another kind of size: only a source of wins from = std::min(last, std::max<int>(from, h[5] + ((int)h[5] < last))); if (!add.empty()) from = last; printf("  loaded %llu windows of size at most %d, %.1fs\n", (unsigned long long)loaded, (int)h[5], secs()); fflush(stdout);
     }
-    while ((1ull << lg) < loaded * 5 / 2) lg++; while ((1ull << lw) < loaded * 5 / 2) lw++; S_.reset(1ull << lg, 1ull << lw); if (!order.empty()) S_.seq = (u32*)big_alloc((1ull << lg) * 4); room_ = (1ull << lg) / 4 * 3;
+    while ((1ull << lg) < loaded * 5 / 2) lg++; while ((1ull << lw) < loaded * 5 / 2) lw++; S_.reset(1ull << lg, 1ull << lw); LOG = !order.empty(); room_ = (1ull << lg) / 4 * 3;
     signal(SIGTERM, [](int) { signal_ = 1; }); signal(SIGINT, [](int) { signal_ = 1; });
     std::atomic<bool> stop{false}; std::thread watch([&] { double next = every; while (!stop) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (signal_) pause_ = true; if (secs() < next) continue; next += every; u64 q[64] = {}; for (int s = 0; s < NQ; s++) q[s / 32] += queue_[s].keys; printf("  %.0fs: %llu stored, %lld waiting, filter %.0f%% |", secs(), (unsigned long long)S_.count, (long long)waiting_, 100.0 * S_.marks * 3 / 64 / S_.words); for (int s = 0; s < 64; s++) if (q[s]) printf(" %d:%lluk", s, (unsigned long long)q[s] / 1000); printf("\n"); fflush(stdout); } });
     auto work = [&] { std::vector<std::thread> pool; for (auto& x : wk) pool.emplace_back([&x] { x.run(); }); for (auto& t : pool) t.join(); };
@@ -421,17 +425,21 @@ int main(int argc, char** argv) {
     auto finish = [&] { for (;;) { work(); if (won_ || signal_ || !pause_) return; pause_ = false; tidy(false); } };
     auto quit = [&] { printf("  stopped by a signal\n"); smallest(); if (!save.empty()) write(save, keep); stop = true; watch.join(); return 1; };
     if (from) SMAX = std::min(from, last); if (loaded) build(true);
-    for (;;) { NEWS = false; wk[0].neighbours(); wk[0].flush(); finish(); if (signal_) return quit(); report("first, size " + std::to_string(SMAX)); if (won_ || SMAX == last) break; smallest(); if (!save.empty()) write(save, keep); SMAX++; build(true); }
+    // add=: windows from another search join a set that is closed at this limit; only what they change is tried
+    std::vector<u64> news; bool fresh = false; if (!add.empty()) {
+        u64 h[8], all = 0; if (!read(add, keep, h, all)) return 2; for (auto& k : keep) { for (u64 x : k) { Word w; unrank(x, w); if (S_.has(x) || wk[0].wins(w)) continue; S_.insert(x); S_.add_marks(w); S_.lower(size_of(w)); news.push_back(x); } k.clear(); } printf("  added %zu of %llu windows, %.1fs\n", news.size(), (unsigned long long)all, secs()); passes = 1; fresh = true;
+    } else for (;;) { NEWS = false; wk[0].neighbours(); wk[0].flush(); finish(); if (signal_) return quit(); report("first, size " + std::to_string(SMAX)); if (won_ || SMAX == last) break; smallest(); if (!save.empty()) write(save, keep); SMAX++; build(true); }
     // Try everything again until nothing new comes. The first pass tries all; a later pass tries only what a window can take part in that was found since the last pass began.
-    std::vector<u64> news; while (!won_ && passes < most) {
+    while (!won_ && passes < most) {
         tidy(true); DELTA = use_delta && passes > 0; if (DELTA) {
             u64 n = 0; for (u64 k : news) n += S_.has(k); int l = 12; while ((1ull << l) < n * 4) l++; N_.reset(1ull << l, 1ull << (l + 1)); parallel(news.size(), 256, [&](int, u64 a, u64 b) { for (u64 i = a; i < b; i++) if (S_.has(news[i])) { Word x; unrank(news[i], x); N_.insert(news[i]); N_.add_marks(x); N_.lower(size_of(x)); } });
         }
+        if (fresh) { for (u64 k : news) if (S_.has(k)) { Word x; unrank(k, x); wk[0].buf[level_of(size_of(x), x.m)].push_back(k | FULL); } fresh = false; }
         passes++; NEWS = true; for (auto& x : wk) x.news.clear(); wk[0].neighbours(); wk[0].flush(); finish(); if (signal_) return quit(); u64 found = report(DELTA ? "pass over new ones" : "full pass"); news.clear(); for (auto& x : wk) news.insert(news.end(), x.news.begin(), x.news.end()); if (!found) break;
     }
     stop = true; watch.join(); printf("omega=%d C=%d size=%d,%d,%d: Builder %s | %d passes | %.1fs\n", W, K + 1, SA, SB, SMAX, won_ ? "WINS" : most > 99 ? "LOSES" : "has no win yet", passes, secs());
     if (!order.empty()) {                                     // all windows in the order in which they were found (for a proof)
-        std::vector<std::pair<u32, u64>> all; for (u64 i = 0; i < S_.lines * 8; i++) if (S_.t[i]) all.push_back({S_.seq[i], S_.t[i]}); std::sort(all.begin(), all.end());
+        std::vector<std::pair<u32, u64>> all; for (auto& x : wk) { all.insert(all.end(), x.diary.begin(), x.diary.end()); x.diary = {}; } std::sort(all.begin(), all.end());
         FILE* o = fopen(order.c_str(), "wb"); u64 h[8] = {(u64)W, (u64)K, (u64)M, (u64)SA, (u64)SB, (u64)SMAX, (u64)NCAP, all.size()}; fwrite(h, 8, 8, o); for (auto& x : all) fwrite(&x.second, 8, 1, o); fclose(o); printf("  %zu windows in order of discovery written\n", all.size());
     }
     smallest(); u64 by[64] = {}, n = 0; for (auto& k : keep) for (u64 x : k) by[x & 31]++, n++;
