@@ -11,6 +11,7 @@ Can Builder force `C` colours with cliques of at most `omega`? Written by Claude
 | 6 | **10** | 9 | 11 | 11 (the least) | 298 |
 | 7 | **12** | 11 | 13 | 17 | 963,788 |
 | 8 | **13** | 12 | 15 | 16 | 6,139 |
+| 10 | **16** | 15 | 19 | 19 | 131,905 |
 
 "Known before" is what the papers give: 3/2 of the clique size, rounded up, and 7 for cliques of 4. (10 colours with cliques of 6 were found two
 days earlier with an older program.) Where the table does not say "the least", fewer intervals may be enough. The proofs in the last column may use a
@@ -20,7 +21,7 @@ The searches are not needed to believe the wins. Every win comes as a file that 
 
 - **Strategy file**: a move for every position, in the format of `cxx/README.md`. Checked by `cxx/strategy_check` and by `check_strategy.cpp`, which
   shares no code with it or with the solvers. Cliques of 5: 10,427,598 positions, or 6,872,327 with at most 14 intervals. Cliques of 7: 14,038,181.
-  Cliques of 8: 131,994. Both checkers accept all four files.
+  Cliques of 8: 131,994. Cliques of 10: 1,523,860. Both checkers accept all five files.
 - **Proof**: a list of windows (see "Idea"), each with Builder's insert and, for every colour that the Algorithm can give, the number of an earlier line. The
   last line is the empty board. `check_proof.cpp` checks it: 6 seconds for cliques of 5, 10 seconds for cliques of 7.
 
@@ -68,6 +69,8 @@ Times are for 4 cores. The numbers change a little from run to run, because the 
 - 5 9 loses with 19 free end points and wins with 20. With 18 the smallest winning windows have 7 end points, with 19 they have 6: `[AaBbAa]`, three
   separate intervals coloured A, B, A. With 20 the window `[AaAa]` wins, two separate intervals of the same colour, and from then on nearly everything wins.
 - 7 12 also loses with 19 and wins with 20, and `[AaAa]` is the turning point again. It came up after about 916 of 957 million windows.
+- 10 16 loses with 18 (98,139,223 smallest windows) and wins with 19. For even cliques and one colour more than 3/2 of the clique size, the least number of
+  free end points is 9, 13, 16 and 19 for cliques of 4, 6, 8 and 10.
 - The run for 7 12 was stopped after 40 minutes, most likely for lack of memory, and went on from its order file with `resume=` (11 minutes).
 - The first strategy for 5 9 (10,427,598 positions, at most 15 intervals, 189 inserts) came from an older program that ran out of memory at 475 million
   windows. By then the windows with at most 14 end points were enough: `pick` took them from the order file, a search with `ends=14` got from them to the

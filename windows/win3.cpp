@@ -24,7 +24,7 @@
 #include <sys/mman.h>
 using u64 = uint64_t; using u32 = uint32_t; using u16 = uint16_t; using u8 = uint8_t; using i8 = int8_t; using u128 = unsigned __int128;
 
-static constexpr int MAXW = 8, MAXK = 14, MAXM = 30;
+static constexpr int MAXW = 10, MAXK = 15, MAXM = 30;
 static int W, K, M, THREADS = 1;                              // largest clique, colours of the Algorithm, longest window (end points)
 static bool TRIM = true, DELTA = false, NEWS = false, LOG = false;      // DELTA: only what a new window takes part in; NEWS: keep a list of new windows; LOG: keep all windows in order of discovery
 static std::atomic<u32> clock_{0};
