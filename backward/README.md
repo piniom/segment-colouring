@@ -16,11 +16,22 @@ Boards 12 and 13 had no closing check.
 
 `wide.cpp`, which works in rounds, gave the same two counts.
 
-## Next run: climbing from board 12, in tmux
+## Next: closing checks of boards 12 and 13
 
-Board 14 with at most 6 maximal cliques is lost too (28 December, 11 h 37 min on 72 threads). `climb.cpp`
-goes another way. It solves a board completely, searches forward from small lost positions into the
+The losses on boards 12 and 13 have no closing check yet. `check` tests every position that is not won.
+
+    nice -n 19 ./big 5 9 12 $(nproc) check count    # 1.7 GiB, about an hour on 72 threads (a guess)
+    nice -n 19 ./big 5 9 13 $(nproc) check count    # 29 GiB, about 16 to 20 hours (a guess)
+
+Both must end with `0 violations`. The won positions must be 716976009 on board 12 and 35562162123 on board 13.
+On board 10 the check took 73 s on 4 cores and passed. It uses the same move rules as the solver, so it
+cannot find a mistake in those rules.
+
+## Climbing from board 12: no win found (29 December)
+
+`climb.cpp` solves a board completely, searches forward from small lost positions into the
 known wins on boards of up to 15 intervals, spreads what it finds backwards, and repeats.
+On 72 threads all 8 rounds took 2 h 4 min. This proves nothing about 8 or 9.
 
     ./climb 4 7 6 $(nproc) top=12 roots=5-5 nodes=2000 rounds=3    # 2 core minutes, must end with: Builder WINS
 
@@ -29,7 +40,6 @@ known wins on boards of up to 15 intervals, spreads what it finds backwards, and
     nice -n 19 ./climb 5 9 12 $(nproc) rounds=8 2>&1 | tee -a /tmp/$USER-c12/c12.log
 
 - Memory: 1.7 GiB plus 1 GiB for the table of searched positions, which all threads share. It writes nothing but the log, and it cannot resume.
-- Time: a rough guess of 2 to 4 hours on 72 threads. The shared table was tested with 72 threads on 4 cores only.
 - After every round it prints the won positions by number of intervals. Complete boards, for comparison:
 
 | Board | 4 | 5 | 6 | 7 | 8 | 9 |
@@ -38,9 +48,8 @@ known wins on boards of up to 15 intervals, spreads what it finds backwards, and
 | 12 | 0 | 3 | 253 | 6,313 | 118,105 | 2,100,195 |
 | 13 | 5 | 99 | 1,698 | 27,181 | 419,351 | 6,579,386 |
 | 14, at most 6 cliques | 2 | 38 | 685 | 11,609 | 182,269 | 2,639,664 |
+| climb from 12, after 8 rounds | 1 | 23 | 569 | 10,680 | 178,865 | 2,969,676 |
 
-- If it passes the row of board 13 and keeps growing, `./climb 5 9 13 $(nproc)` is the next step: 29 GiB,
-  about 8 hours to solve board 13 again, and then hours per round.
 - `RESULT: Builder WINS` settles the question at 9. The program writes no strategy, so one still has to be
   extracted and passed to `strategy_check`. `no win found` proves nothing.
 
