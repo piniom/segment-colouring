@@ -21,9 +21,21 @@ Three points are not enough for k = 4. For k = 5 and 9 colours the game is lost 
 
 ## Commands
 
-    g++ -O2 -march=native -o points windows/points.cpp
-    ./points 4 6 11 points=4          cliques of 4, 6 colours for the Algorithm, windows with at most 11 end points
-    ./points 5 8 15 from=10 marks=0   the normal game (test): 78, 78, 632, 4274, 27319, 85516 windows at 10 to 15
+    g++ -O2 -march=native -pthread -o points windows/points.cpp          (-DUNIT=4 for more than 16 GB of nodes)
+    ./points 4 6 11 points=4 from=4 threads=4        cliques of 4, 6 colours for the Algorithm, windows with 4 to 11 end points
+    ./points 5 8 15 from=10 marks=0 threads=4        the normal game (test)
     ./points 4 6 11 points=4 dump=w.txt ; ./points_plan 4 6 w.txt "||||" 5      the plan with the smallest tree
+    save=FILE writes the set after every limit, load=FILE goes on from there
 
 In the windows a capital letter starts an interval, the small letter ends it, `|` is a point and `A'` means that A is open at the left edge and already holds its point.
+
+## Test numbers (smallest wins when nothing new is found)
+
+| game | end points: windows |
+|---|---|
+| normal, cliques of 5, 9 colours forced (`5 8`) | 10: 78, 12: 632, 13: 4,274, 14: 27,319, 15: 85,516 |
+| 7 points, cliques of 5, 9 colours forced (`5 8`) | 8: 219, 10: 848, 12: 7,832, 13: 60,734, 14: 483,545, 15: 1,597,415 |
+| 5 points, the same | 15: 1,596,659, 16: 9,186,987 |
+| 3 points, cliques of 6, 10 colours forced (`6 9`) | 9: 2,260, 10: 14,131, 11: 41,479, 12: 201,534, 13: 1,424,984 |
+
+The version of the first commit (one thread, written separately in the parts that use threads) gives the same counts.
