@@ -1,6 +1,6 @@
 # 11 colours with cliques of 6: what is known, what was tried
 
-State of 30 December 2026, 16:30 (Warsaw). The question is **open**. Everything here is Claude's work and has not been reviewed by a person. "End points" are the
+State of 30 December 2026, 18:00 (Warsaw). The question is **open**. Everything here is Claude's work and has not been reviewed by a person. "End points" are the
 free end points of a window (`ends=`), see `README.md`. `w` is the clique size, `C` the number of colours that Builder wants to force, 6 11 means w = 6 and C = 11.
 
 ## Short answer
@@ -24,7 +24,7 @@ free end points of a window (`ends=`), see `README.md`. `w` is the clique size, 
 | 4 | 5 9, 7 12 |
 | more than 4 | 6 11 |
 | more than 3 | 7 13 |
-| 3 or more, open | 9 15 (no win up to 22 end points: 11,331,485,359 windows; 23 is running) |
+| 3 or more, open | 9 15 (no win up to 23 end points: 49,745,389,758 windows, 230 GB) |
 
 Complete lists: 5 9 with P = 3: 65,215 windows. 6 11 with P = 3: 1,900,332. 7 12 with P = 3: 8,385,072,996 (154 GB). 7 13 with P = 3: 103,901,650. 6 11 with P = 4: 91,475,496,641 (254,385,214 nodes, 3 hours with
 72 threads, 185 GB).
@@ -36,11 +36,32 @@ Complete lists: 5 9 with P = 3: 65,215 windows. 6 11 with P = 3: 1,900,332. 7 12
 For P = 2 this is the bound of Israel Curbelo (arXiv 2612.41520, 24 December 2026), and complete lists show that it is exact for w = 3 to 9 (for w = 10 the win is checked). The formula says that 2w - 1 colours need P = w - 1: 2 for w = 3, 3 for 4, 4 for 5 (all true) and
 5 for w = 6. It also says that 9 15 is won with P = 3, which would be a new bound.
 
+*A second program finds the same numbers.* `win3.cpp` (the older solver with its own rules for windows) with the same limit P has 9 windows for 4 7 with P = 2, 23 for 5 9 with P = 2 and 65,215 for 5 9 with P = 3, as here.
+
+*A quick test of the formula* against one fixed rule for the Algorithm ("take the colour of the nearest interval that is free"): with P = 3 Builder gets 15 colours with cliques of 9 (16 intervals) and 18 with cliques of 11 (18 intervals), as the
+formula says. A better Algorithm may do more, so this is no proof.
+
 *P = 2 is understood for every w.* The smallest wins for 2w - 1 colours are two neighbouring cliques L and R of w - 1 intervals, the i common colours are the first i of L and the last i of R in the same order, and the other ends of L
 and beginnings of R are mixed in one of Catalan(w - 1 - i) ways. That gives 9, 23, 65, 197, 626 windows for w = 4 to 8.
 
-**R = how often beginnings and ends take turns in a window** (`runs=R`). Such a window has at most Rw end points. Least R with which Builder wins: 2 3: 2, 3 5: 3, 5 8: 4, 4 7, 6 10 and 8 13: 5. Final losses: 6 11 with R = 7 (5,399,540 windows, 7
-seconds), 5 9 with R = 7. With R = 8 there is no win for 5 9 up to 30 end points, and from there on the lists are about as long as without this limit. With both limits 8 13 needs R = 9 for P = 2.
+**R = how often beginnings and ends take turns in a window** (`runs=R`). Such a window has at most Rw end points. Least number of end points with which Builder wins, and the final losses:
+
+| case | R = 4 | 5 | 6 | 7 | no limit |
+|---|---|---|---|---|---|
+| 3 5 | 5 | 5 | 5 | 5 | 5 |
+| 5 8 | 7 | 7 | 7 | 7 | 7 |
+| 7 11 | 11 | 10 | 10 | 10 | 10 |
+| 9 14 | 15 | 14 | 14 | 13 | 13 |
+| 4 7 | loses (114 windows) | 12 | 10 | 9 | 9 |
+| 6 10 | loses (168,699) | 15 | 13 | 13 | 13 |
+| 8 13 | not with 25 | 19 | 16 | 16 | 16 |
+| 5 9 | loses | loses | loses | loses | 20 |
+| 6 11 | loses | loses | loses | loses (5,399,540) | more than 26 |
+| 9 15 | | more than 29 | more than 24 | more than 23 | more than 21 |
+
+So a limit of 6 or 7 costs nothing or one end point, except for 5 9, which needs more than 8 (with R = 8 there is no win up to 30 end points, and from there on the lists are about as long as without this limit). The lists for 9 15 get
+much shorter: with 23 end points 497,149,305 windows in 6.5 million nodes for R = 7, 249,157,503 in 2.1 million for R = 6. With P = 3 and R = 9 9 15 has no win up to 25 end points (28,892,679,723 windows, 370 million nodes, 126 GB).
+With both limits 8 13 needs R = 9 for P = 2.
 
 ## The bounds
 
@@ -205,13 +226,23 @@ gap, intervals from the middle of the clique before into the gap, and intervals 
 | further end points for a win | k = 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|---|
 | m = 2 | 3 | 4 | 6 | 9 | 11 | more than 17 |
-| m = 3 | 7 | 10 | more than 14 | | | |
+| m = 3 | 7 | 10 | more than 15 | | | |
 | m = 4 | more than 14 | | | | | |
 
 - E(3,3) is ABC | ABC | ABC for 6 11. With two intervals across every gap given, Builder wins in most cases in which neighbouring gaps share a colour (7 to 9 further end points). For four patterns of colours nothing is found with 10 to
   12 further end points (up to 72 million windows each). So this row looks safe for the Algorithm, and a win of 6 11 has to come from other rows.
 - By hand: for k >= 2m + 2 the Algorithm can hold the row for ever in this small game (two sets of 2m colours, one for every second gap). This is no upper bound for the real game, where Builder may also build something new inside a gap.
 - Rows of unequal cliques are harder for Builder: 120 random rows of three 4-cliques are lost up to 9 further end points.
+
+**A limit on what is in view makes these lists finite** (`marks=N`: at most N cliques and gaps of the row are in one window). Then a loss is a complete answer for the small game:
+
+| row | N = 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|
+| E(3,3), ABC \| ABC for 6 11 | loses (240) | | loses (202,004) | loses (489,536) | loses (3,646,750) | loses (5,805,641) | no win with 20 further end points (1,188,438,515, still doubling) |
+| E(1,3), A \| A for 4 7 | loses (1,415) | loses (13,159) | wins | wins | wins | wins | wins |
+| E(1,4), A \| A for 5 9 | loses (352,103) | | | | | | |
+
+E(2,3) (AB \| AB for 5 9), which Builder wins with 10 further end points, needs N = 10. So N = 8 may be too small for E(3,3).
 
 ## How 5 9 is won
 
@@ -222,6 +253,22 @@ with three groups, AB | C | DEF.
 - Of all smallest wins with 14 end points the proof uses 90%, with 15 60%, 16 53%, 17 33%, 18 about 8%, 19 about 2%. The needed windows have more colours, fewer disjoint intervals and more turns than the others, but no simple rule
   separates them.
 - The complete list for P = 3 (65,215 windows) saves only 2.5% of the lines.
+
+**The ladder.** Least number of free end points with which 5 9 has the next step:
+
+| step | end points |
+|---|---|
+| two neighbouring cliques that are not already won with P = 2 | 14 |
+| ABC \| ABC | 15 |
+| A \| B \| A \| B | 17 (the row has 8, and 9 further ones are exactly the number for 4 7) |
+| A \| B \| A | 19 (6 and 13) |
+| empty board | 20 |
+
+A | B | A | B comes from the next smaller case, because every new interval across it meets A and B. The other steps don't: the shortest proof found for A | B | A alone has 207,940 lines.
+
+*For 6 11 not even the first step is there.* With up to 24 end points (with P = 4 and also without it) there is no pair of neighbouring cliques that is won and not in the list for P = 2 (65 pairs). By the same count
+A | B | A | B | A would come at about 30 end points (10 and the 20 of 5 9), so a win, if there is one, needs about 33 to 40. The lists get about three times longer with every end point (36 billion windows with 26), so a list
+can't show such a win.
 
 ## Tried without gain
 
@@ -246,12 +293,16 @@ with three groups, AB | C | DEF.
   proofs for 4 7, 6 10 and 8 13.
 - **A game with a few places** in a row, new intervals only from one place to the next (as in Curbelo's proof): 4 6 and 6 9 are won with 3 places, 3 5, 5 8 and 7 11 with 4, each in about a second. 4 7 is lost with up to 6 places, 6 10
   with up to 5.
-- **A row A | B | A | B ... as a fixed start**: 4 7 needs 5 further end points, 5 9 more than 9, so 6 11 would need far too many.
+- **A row A | B | A | B ... as a fixed start** is the game for one size smaller, because every new interval across a gap meets A and B: 5 further end points for 4 7 (as for 3 5), 9 for 5 9 (as for 4 7), 20 for 6 11 (as for 5 9). It is no short cut, because
+  Builder has to get the row first.
+- **All windows with P = 3 and from P = 4 only rows with a few other end points** (5 9): with up to 2 others the list is complete (5,135,765 windows) and loses, with 3 too (15,389,676), with 4 there is no win up to 28 end points.
 - **Random rows of pairs as a test**: 20 seconds of search win 3 of 24 for 5 9 and 0 of 24 for 6 11. This says nothing.
 
 ## Next runs
 
-- 9 15 with P = 3 decides whether the formula holds: `./limits 9 15 72 ends=54 from=16 alpha=3 save=... mem=450 free=100`. It is running on tcs since 14:53, no win up to 22 end points.
+- 9 15 decides whether the formula holds. The best limit is R = 7 (see the table of turns): `./limits 9 15 72 ends=30 from=16 runs=7 save=... mem=440 free=60`, then the same with `runs=6 ends=32`. My estimate: 70 million nodes with 26 end
+  points, 300 million with 28, 500 million with 29.
+- With exactly 15 colours older versions of `limits.cpp`, `alpha.cpp` and `graph.cpp` have places for only 34 GB of the graph and crash when it is full. The patch in this folder has the repair (`places` with 36 bits). Finished runs are not affected.
 - 8 14 with P = 3 should lose. 6 11 with P = 5 is out of reach for a list: about 10^11 nodes (my estimate from the step P = 3 to P = 4 of 5 9).
 - The planned game and the class games of the thread "Speed up the new solver further" (simpler games for the Algorithm; a loss for Builder there is a loss of 6 11).
 

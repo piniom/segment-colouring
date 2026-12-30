@@ -43,7 +43,66 @@
      u8 L[40]; int u = w.o, h = w.o; for (int i = 0; i < u; i++) L[i] = u - 1 - i; u128 k = ends_at((u128)w.o << 124, w.m);
      for (int i = 0; i < w.m; i++) { if (w.a[i] < 0) { h--; continue; } int at = h; while (at < u && L[at] != w.a[i]) at++; k = put(k, i, at - h + 1); if (at == u) u++; for (int j = at; j > 0; j--) L[j] = L[j - 1]; L[0] = w.a[i]; h++; }
      return k;
-@@ -222,7 +232,38 @@
+@@ -122,13 +132,14 @@
+ // all higher letters. The children of a node (only those that go on) lie side by side and form a block; every block exists only once, so equal endings share their memory and
+ // two sets are equal if and only if node and place are equal.
+ // A block at place p: node i of it is M8[p + i], the place of its children is M4[2p - 1 - i]. With at most 14 colours the letters 14 and 15 do not occur; their 8 bits in v
+-// are the upper bits of the place then, so a place has 40 bits
++// are the upper bits of the place then, so a place has 40 bits. With 15 colours the letter 15 does not occur, a place has 36 bits. With 16 colours it has 32 bits: at most 34 GB
+ struct Res { u64 v; u32 p; bool none() const { return v == ~0ull; } bool eps() const { return p == ~0u; } bool pend() const { return p == ~1u; } bool busy() const { return p == ~2u; } bool operator==(const Res& o) const { return v == o.v && p == o.p; } };
+ static constexpr int FULL = 4; static constexpr Res NONE_{~0ull, 0}, EPS{0, ~0u}, PEND{0, ~1u}, BUSY{0, ~2u}; static constexpr int SHARE = 5;      // no window; only the window that ends here; another thread works on it, as an answer and in the memo. Sets with at least SHARE letters to go are marked while a thread works on them
+ static u64* M8; static u32* M4; static std::atomic<int> stop{0};      // set when the time or the memory is used up: all searches come to an end at once, their answers are thrown away
+-static u64 HI = 0; static int TOPL = 15; static u32 LETTERS = 0xffff;       // the bits of v that belong to the place; highest letter; all letters
+-static void letters_for(int colours) { const bool wide = colours <= 14; HI = wide ? 0xffull << 56 : 0; TOPL = wide ? 13 : 15; LETTERS = below(TOPL + 1); }
+-static inline u64 at_(Res r) { return r.p | (r.v & HI) >> 24; }                 // place of the children
++static u64 HI = 0; static int TOPL = 15, HSH = 24; static u32 LETTERS = 0xffff;       // the bits of v that belong to the place, how far down they go; highest letter; all letters
++static void letters_for(int colours) { HI = colours <= 14 ? 0xffull << 56 : colours == 15 ? 0xfull << 60 : 0; HSH = colours == 15 ? 28 : 24; TOPL = std::clamp(colours - 1, 13, 15); LETTERS = below(TOPL + 1); }
++static inline u64 upper(u64 p) { return p >> 32 << (32 + HSH); }              // the upper bits of a place, where they stand in v
++static inline u64 at_(Res r) { return r.p | (r.v & HI) >> HSH; }                 // place of the children
+ static inline int get_nib(u64 v, int j) { return v >> 4 * j & 15; }
+ static inline u32 inner_(u64 v) { const u64 s = 0x7777777777777777ull, f = ((((v ^ v >> 1) & s) + s) >> 3) & 0x1111111111111111ull; return (u32)_pext_u64(f, 0x1111111111111111ull) & LETTERS; }       // letters with a node below (numbers 1 to 14)
+ static inline u32 letters_of(int q) { return below(q + 2) & LETTERS; }      // letters of a node with q closed colours
+@@ -144,12 +155,17 @@
+ static inline u64 mul_(u64 a, u64 b) { const u128 x = (u128)a * b; return (u64)x ^ (u64)(x >> 64); }
+ static inline u64 rol(u64 x, int k) { return x << k | x >> (64 - k); }
+ template <class A> static A* room(size_t bytes) { void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); if (p == MAP_FAILED) die("no address space"); madvise(p, bytes, MADV_HUGEPAGE); return (A*)p; }
+-// all blocks; a table finds a block by its content
++static u64 SKIP = 0;                                          // a test: the first places stay empty, so that the upper bits of a place are used
++// all blocks; a table finds a block by its content. When there is no room any more, NOBLOCK stands for every new block until all threads have stopped: 16 empty sets, so nobody follows a wrong place
+ static struct Store {
+-    static constexpr u64 PIECE = 1 << 13; u64 WORDS = 0; struct alignas(64) Mine { u64 at = 0, end = 0, blocks = 0; }; u64 *space[2] = {}; int now_ = 0, most = 0; std::atomic<u64> top{8}; std::vector<Mine> mine; std::atomic<u64>* tab = nullptr; u64 mask = 0; int bits = 0;
+-    void open(int b, int m) { most = m; WORDS = HI ? 1ull << 36 : 1ull << 32; table(b); for (auto& s : space) s = room<u64>(WORDS * 8); mine.resize(THREADS); use(0); }
++    static constexpr u64 PIECE = 1 << 13, VOID = 8, NOBLOCK = 2 * VOID; u64 WORDS = 0; struct alignas(64) Mine { u64 at = 0, end = 0, blocks = 0; }; u64 *space[2] = {}; std::atomic<bool> short_{false}; int now_ = 0, most = 0; std::atomic<u64> top{8}; std::vector<Mine> mine; std::atomic<u64>* tab = nullptr; u64 mask = 0; int bits = 0;
++    void open(int b, int m) { most = m; WORDS = HI ? 1ull << 36 : 1ull << 32;
++#ifdef TEST_WORDS
++        WORDS = TEST_WORDS;
++#endif
++        table(b); for (auto& s : space) s = room<u64>(WORDS * 8); mine.resize(THREADS); use(0); }
+     void table(int b) { if (tab) munmap((void*)tab, 8ull << bits); bits = b; mask = (1ull << b) - 1; tab = room<std::atomic<u64>>(8ull << b); }      // an empty table
+-    void use(int i) { now_ = i; M8 = space[i]; M4 = (u32*)M8; top = 8; for (auto& m : mine) m.at = m.end = 0; }
++    void use(int i) { now_ = i; M8 = space[i]; M4 = (u32*)M8; top = 4 * VOID + SKIP; for (u64 j = VOID; j < 4 * VOID; j++) M8[j] = j < 2 * VOID ? 0 : ~0ull; for (auto& m : mine) m.at = m.end = 0; }
+     u64 blocks() const { u64 s = 0; for (auto& m : mine) s += m.blocks; return s; }
+     static bool same(u64 p, int c, const u64* w, const u32* t) { for (int i = 0; i < c; i++) if (M8[p + i] != w[i] || M4[2 * p - 1 - i] != t[i]) return false; return true; }
+     static constexpr u64 PLACE = (1ull << 40) - 1;
+@@ -157,7 +173,7 @@
+         u64 h = c; for (int i = 0; i < c; i++) h = mul_(h ^ w[i], 0x9e3779b97f4a7c15ull) + mul_(t[i] ^ rol(h, 23), 0xd6e8feb86659fd93ull); h = mix(h); const u64 tag = (h >> 45 << 5 | c) << 40; u64 i = h & mask; Mine& m = mine[th]; u64 p = 0;
+         for (;; i = (i + 1) & mask) {
+             u64 x = tab[i].load(std::memory_order_acquire); if (!x) {
+-                if (!p) { const u64 need = (c + 1) / 2 + c; if (m.at + need > m.end) { do m.at = top.fetch_add(PIECE), m.end = m.at + PIECE; while (m.at >> 32 != m.end >> 32); if (m.end > WORDS - 2 * PIECE) { stop = FULL; m.at = m.end = 0; return 8; } } p = m.at + (c + 1) / 2; for (int j = 0; j < c; j++) M8[p + j] = w[j], M4[2 * p - 1 - j] = t[j]; }
++                if (!p) { const u64 need = (c + 1) / 2 + c; if (m.at + need > m.end) { if (stop == FULL) return NOBLOCK; do m.at = top.fetch_add(PIECE), m.end = m.at + PIECE; while (m.at >> 32 != m.end >> 32); if (m.end > WORDS - 2 * PIECE) { stop = FULL; short_ = true; m.at = m.end = 0; return NOBLOCK; } } p = m.at + (c + 1) / 2; for (int j = 0; j < c; j++) M8[p + j] = w[j], M4[2 * p - 1 - j] = t[j]; }
+                 if (tab[i].compare_exchange_strong(x, tag | p)) { m.at = p + c; if (!(++m.blocks & 1023) && blocks() > mask / 4 * 3) stop = FULL; return p; }
+             }
+             if (x >> 40 << 40 == tag && same(x & PLACE, c, w, t)) return x & PLACE;
+@@ -169,7 +185,7 @@
+ // the node with these children: r[j] = the set after letter j, for j <= q + 1
+ static Res make(int q, const Res* r, int th) {
+     u64 nib = ~0ull, w[16]; u32 t[16]; int c = 0; const int e = last_of(q); for (int j = 0; j <= e; j++) { if (r[j].none()) continue; int x = 0; if (!r[j].eps()) { w[c] = r[j].v; t[c++] = r[j].p; x = std::min(least_of(r[j]) + 1, 14); } nib = (nib & ~(15ull << 4 * j)) | (u64)x << 4 * j; }
+-    if (nib == ~0ull) return NONE_; const u64 p = c ? store.block(c, w, t, th) : 0; return Res{(smear(nib, q) & ~HI) | (p >> 32) << 56, (u32)p};
++    if (nib == ~0ull) return NONE_; const u64 p = c ? store.block(c, w, t, th) : 0; return Res{(smear(nib, q) & ~HI) | upper(p), (u32)p};
+ }
+ // ---- what is known already: situation -> set. A line of 64 bytes has 8 places. "No window", by far the most frequent answer, takes one place, a set takes three: 0 to 2 or 3 to 5.
+ // What cost the least work to find goes when a line is full. The number of lines doubles while the search goes on if it is too small; answers whose line changes then are lost.
+@@ -222,7 +238,38 @@
  }
  // ---- the walk
  struct Stat { u64 pre = 0, rec = 0, open = 0, tries = 0, made = 0, asked = 0; void add(const Stat& o) { pre += o.pre; rec += o.rec; open += o.open; tries += o.tries; made += o.made; asked += o.asked; } };
@@ -83,7 +142,7 @@
  static int LEAST, LEASTNEW, CAP = 99;                         // least size still needed after a left cut, the same for windows of the last round; most intervals of a board without the insert
  // the two graphs a walk reads: all windows but those of the last round, those of the last round. rv, at = root for every number of open intervals at the left cut, rem = least size
  struct Tree { Res root[MAXW + 1]; u64 rv[MAXW + 1], at[MAXW + 1]; int rem[MAXW + 1], least = NONE; Tree() { clear(); } void clear() { for (auto& r : root) r = NONE_; fix(); } void fix() { least = NONE; for (int o = 0; o <= W; o++) { rv[o] = root[o].v; at[o] = root[o].p; rem[o] = least_of(root[o]); least = std::min(least, rem[o]); } } bool empty() const { return least == NONE; } bool win() const { return least == 0; } };
-@@ -248,7 +289,7 @@
+@@ -248,7 +295,7 @@
          for (int h = 0; h <= MAXW; h++) for (int r = 0; r < 16; r++) { const int at = h + r - 1; A[h][r] = r ? ~below(at + 1) : 0xffff; B[h][r] = r ? below(at) : 0; AB[h][r] = A[h][r] | B[h][r]; for (int k = 0; k <= MAXK + 1; k++) { const bool x = r && at >= k; G[h][k][r] = x ? below(at) : 0xffff; H[h][k][r] = x ? ~below(at + 1) : 0; I[h][k][r] = x ? 1u << at : 0; } }
      }
  };
@@ -92,7 +151,7 @@
  INL static R_<8> down(R_<8> y) { return (R_<8>)_mm_slli_si128((__m128i)y, 2); }                              // the number of the letter below
  INL static R_<8> up(R_<8> y) { return (R_<8>)_mm_srli_si128((__m128i)y, 2); }
  INL static R_<8> pick(R_<8> y, int a) { return (R_<8>)_mm_shuffle_epi8((__m128i)y, *(const __m128i*)TB.pick8[a]); }
-@@ -264,7 +305,7 @@
+@@ -264,7 +311,7 @@
  struct alignas(64) Walk {
      Stat st; std::vector<u64> stack = std::vector<u64>(1 << 17); int me = 0; bool all = false;
      static void go(Pos& t, int r) {                           // the board gets letter r
@@ -101,7 +160,16 @@
      }
      static constexpr int WIDE = 1 << 14; u64* buf = nullptr;      // a list is written here first
      List fresh() const { return List{buf, buf + WIDE, 0, nullptr}; }
-@@ -306,12 +347,12 @@
+@@ -272,7 +319,7 @@
+     // windows that start here
+     static void roots(List& l, int h, int room, u64 C, u64 fl) { if (h >= W) return; if (T.rem[h] <= room) l.push(T.rv[h], T.at[h] | fl | C << 48); if (N.rem[h] <= room) l.push(N.rv[h], N.at[h] | fl | FNEW | C << 48); }
+     // eight beginnings at a time
+-    struct Eight { Z v, a, at, q, f; Eight(const u64* pv, const u64* pa, int n) { const __mmask8 k = n >= 8 ? 255 : (1u << n) - 1; v = _mm512_maskz_loadu_epi64(k, pv); a = _mm512_maskz_loadu_epi64(k, pa); at = _mm512_and_si512(a, all8(L32)); q = _mm512_and_si512(_mm512_srli_epi64(a, 32), all8(15)); const Z s = all8(0x7777777777777777ull); at = _mm512_or_si512(at, _mm512_srli_epi64(_mm512_and_si512(v, all8(HI)), 24)); f = _mm512_and_si512(_mm512_srli_epi64(_mm512_add_epi64(_mm512_and_si512(_mm512_xor_si512(v, _mm512_srli_epi64(v, 1)), s), s), 3), all8(0x1111111111111111ull & ~HI)); } };      // f: 1 for every letter with a node below
++    struct Eight { Z v, a, at, q, f; Eight(const u64* pv, const u64* pa, int n) { const __mmask8 k = n >= 8 ? 255 : (1u << n) - 1; v = _mm512_maskz_loadu_epi64(k, pv); a = _mm512_maskz_loadu_epi64(k, pa); at = _mm512_and_si512(a, all8(L32)); q = _mm512_and_si512(_mm512_srli_epi64(a, 32), all8(15)); const Z s = all8(0x7777777777777777ull); at = _mm512_or_si512(at, _mm512_srl_epi64(_mm512_and_si512(v, all8(HI)), _mm_cvtsi32_si128(HSH))); f = _mm512_and_si512(_mm512_srli_epi64(_mm512_add_epi64(_mm512_and_si512(_mm512_xor_si512(v, _mm512_srli_epi64(v, 1)), s), s), 3), all8(0x1111111111111111ull & ~HI)); } };      // f: 1 for every letter with a node below
+     INL static __mmask8 fits(const Eight& e, int x, int lim) { return _mm512_cmplt_epu64_mask(_mm512_sub_epi64(_mm512_and_si512(_mm512_srl_epi64(e.v, _mm_cvtsi32_si128(4 * x)), all8(15)), all8(1)), all8(lim)); }
+     // the beginnings k go on with letter x and get the colours m
+     INL static void kids(const Eight& e, int x, __mmask8 k, Z m, List& o) {
+@@ -306,12 +353,12 @@
      template <bool OPEN> static bool init(Pos& P, Next& x) {
          const int hb = P.hb, left = SMAX - P.size; x.may = 0; x.isnew = P.ub - hb + 1; x.a = P.k - hb + 1; x.fresh = K - P.ub; x.first = OPEN && !P.hold; x.closable = false; x.tight = false; int ro, rc; const u32 opens = below(x.isnew + (x.fresh > 0)) & ~1u;
          if (OPEN) {
@@ -116,7 +184,7 @@
      }
      // the same, given what every colour of the insert needs
      template <int L> INL static u32 letters_open(const Pos& P, Next& x, const Sets<L>& s, u32 C, u32 E, bool nw) {
-@@ -342,7 +383,7 @@
+@@ -342,7 +389,7 @@
              const int m = l.n - i; const __mmask8 k = m >= 8 ? 255 : (1u << m) - 1; const Z v = _mm512_maskz_loadu_epi64(k, l.v + i), a0 = _mm512_maskz_loadu_epi64(k, l.a + i), s = _mm512_and_si512(a0, sets), a = _mm512_or_si512(_mm512_and_si512(a0, rest), s); const __mmask8 in = _mm512_test_epi64_mask(s, s); mixed(v, a, in, s1, s2);
          }
          int left = SMAX - P.size, lim = 0; if (KIND && HALF) { lim = std::min<int>(KIND == 1 ? P.p : P.p - P.after, WO && WC ? left / std::min(WO, WC) : 31); if (KIND == 2 && WO == 1 && WC == 1) left = lim; }      // with sizes 1 and 1 only the smaller limit counts
@@ -125,16 +193,25 @@
          const u64 a = mul_(_mm512_reduce_add_epi64(s1) ^ y, 0x9e3779b97f4a7c15ull), b = mul_(_mm512_reduce_add_epi64(s2) + z * 0xd1342543de82ef95ull ^ rol(y, 32), 0xaf251af3b0f025b5ull); return Key{mix(a + rol(b, 21)), mix(b ^ rol(a, 37))};
      }
      bool known(Key k, int left, bool ask, Res& r) { st.asked++; return memo.known(k, THREADS > 1 && left >= SHARE, ask, r); }
-@@ -363,7 +404,7 @@
+@@ -352,7 +399,7 @@
+     static u32 ends_of(Res x) { return x.none() ? 0 : bits0(x.v); } static u32 bits0(u64 v) { u32 m = 0; for (int j = 0; j <= TOPL; j++) m |= (u32)!get_nib(v, j) << j; return m; }      // letters that complete a window
+     // a situation that is asked for later: its place in the memory is on its way to the cache in the meantime
+     struct Kid { Pos P; Next x; Node nd; List l; u32 C, E, q; bool nw; int j; Key k; };
+-    INL void send(Kid& t, u64*& top, const List& o, Key k) { t.k = k; memo.prefetch(k); t.l = packed(o, top); top = t.l.end; alignas(64) u64 at[8]; for (int i = 0; i < o.n; i += 8) { _mm512_store_si512(at, _mm512_or_si512(_mm512_and_si512(_mm512_load_si512(t.l.a + i), all8(L32)), _mm512_srli_epi64(_mm512_and_si512(_mm512_load_si512(t.l.v + i), all8(HI)), 24))); for (int j = 0; j < std::min(8, o.n - i); j++) _mm_prefetch((const char*)(M8 + at[j]), _MM_HINT_T0); } }
++    INL void send(Kid& t, u64*& top, const List& o, Key k) { t.k = k; memo.prefetch(k); t.l = packed(o, top); top = t.l.end; alignas(64) u64 at[8]; for (int i = 0; i < o.n; i += 8) { _mm512_store_si512(at, _mm512_or_si512(_mm512_and_si512(_mm512_load_si512(t.l.a + i), all8(L32)), _mm512_srl_epi64(_mm512_and_si512(_mm512_load_si512(t.l.v + i), all8(HI)), _mm_cvtsi32_si128(HSH)))); for (int j = 0; j < std::min(8, o.n - i); j++) _mm_prefetch((const char*)(M8 + at[j]), _MM_HINT_T0); } }
+     // f(kid, ask) for all kids; what another thread is working on comes last
+     template <class F> INL void visit(Kid* t, int n, u32 skip, int left, Res* r, F f) {
+         const int s = THREADS > 1 && left >= SHARE && n > 1 ? (me * 7 + left * 3) % n : 0; u32 late = 0;
+@@ -363,7 +410,7 @@
          const Pos& P = t.P; const List& l = t.l; const int left = SMAX - P.size, ro = left + WC, rc = left + WO; Res R; if (stop.load(std::memory_order_relaxed)) return NONE_; if (known(t.k, left, ask, R)) return R; const u64 r0 = st.rec; st.pre++;
          u32 D, F, NW, V, DX, DN; auto sets = [&](auto& s) { look(l, ro, rc, !all, s); const auto b = decltype(s.done){} + (u16)BARE; D = some(s.done, b); F = some(s.la, b); NW = some(s.na, b); V = some(s.alive, b); DX = some(s.dx, b); DN = some(s.nd, b); }; if (P.ub - P.hb <= 6) { Sets<8> s; sets(s); } else { Sets<16> s; sets(s); }
          Kid in, kid[16]; int n = 0; Res r[16]; std::fill(r, r + 16, NONE_); const bool here = place(P, l, D, V, F, DX, NW, DN, ro, top, in);
 -        u32 q = P.len < M ? F & below(P.ub - P.hb + 2) & ~D : 0; if (P.n >= CAP) q &= 1; if (!all) q &= NW | (LEASTNEW <= ro ? ~1u : 0) | (LEASTNEW <= rc ? 1u : 0);
-+        u32 q = P.len < M ? F & below(P.ub - P.hb + 2) & ~D : 0; if (P.n >= CAP) q &= 1; q &= shape_letters(P.fx); if (!all) q &= NW | (LEASTNEW <= ro ? ~1u : 0) | (LEASTNEW <= rc ? 1u : 0);
++        u32 q = P.len < M ? F & below(P.ub - P.hb + 2) & LETTERS & ~D : 0; if (P.n >= CAP) q &= 1; q &= shape_letters(P.fx); if (!all) q &= NW | (LEASTNEW <= ro ? ~1u : 0) | (LEASTNEW <= rc ? 1u : 0);
          for (; q; q &= q - 1) {
              const int j = __builtin_ctz(q), lim = cap(j ? ro : rc); Kid& c = kid[n]; c.P = P; go(c.P, j); if (SMAX - c.P.size < WC * c.P.hb) continue; List o = fresh(); for (int i = 0; i < l.n; i += 8) { const Eight e(l.v + i, l.a + i, l.n - i); if (const __mmask8 k = fits(e, j, lim)) kids(e, j, k, all8((u64)BARE << 48), o); }
              roots(o, c.P.hb, j ? ro : rc, BARE, 0); st.made += o.n; c.j = j; send(c, top, o, name<0>(c.P, o, 0, 0, all)); n++;
-@@ -428,7 +469,7 @@
+@@ -428,7 +475,7 @@
      // all boards, or those that can use a window of the last round; out[o] = endings after a left cut with o open intervals. Some of the windows can contain stored ones
      void run(bool full, Res* out) {
          all = full; st = Stat(); u64* base = (u64*)(((u64)stack.data() + 63) & ~63ull); buf = base; base += 2 * WIDE; u32 late = 0; for (int o = 0; o < W; o++) out[o] = NONE_; if (LEAST >= NONE) return;
@@ -143,7 +220,7 @@
          for (int i = 0; i < W; i++) { const int o = (i + me) % W; out[o] = go1(o, THREADS > 1); if (out[o].pend()) late |= 1u << o; } for (; late; late &= late - 1) { const int o = __builtin_ctz(late); out[o] = go1(o, false); }
      }
      // boards on which every interval overlaps the insert and all colours occur, with a size of from to to. What can follow depends on three numbers only: intervals of the left cut that
-@@ -439,7 +480,7 @@
+@@ -439,7 +486,7 @@
              have.assign(A * U * Q, false); auto go = [&](auto&& self, int a, int ups, int q) -> Res {      // no interval begun in the window ends in it
                  const int i = (a * U + ups) * Q + q; if (have[i]) return known[i]; const int h = a + ups, miss = K - h - q, size = CTX * o + WC * (o - a) + WO * ups; Res R = NONE_;
                  if (o + ups <= CAP && !a && !miss) R = size >= from && size <= to ? EPS : NONE_;
@@ -152,7 +229,34 @@
                  have[i] = true; return known[i] = R; };
              X.root[o] = go(go, o, 0, 0);
          } X.fix();
-@@ -608,11 +649,11 @@
+@@ -465,7 +512,7 @@
+     void look(Way& w) const {                                 // names the situation and fetches what is needed for it
+         const L& a = w.o; w.easy = w.x.none() || w.x.eps() || (!a.n && F_->least + std::min(WO, WC) > w.l); if (w.easy) return; Z s1 = _mm512_setzero_si512(), s2 = s1, all = _mm512_set1_epi64(-1); alignas(64) u64 at[8];
+         for (int i = 0; i < a.n; i += 8) { const int c = std::min(8, a.n - i); const __mmask8 k = (1u << c) - 1; const Z v = _mm512_maskz_loadu_epi64(k, a.v + i), y = _mm512_maskz_loadu_epi64(k, a.a + i); Walk::mixed(v, y, k, s1, s2); Z x = _mm512_or_si512(v, _mm512_srli_epi64(v, 1)); x = _mm512_or_si512(x, _mm512_srli_epi64(x, 2)); all = _mm512_mask_and_epi64(all, k, all, x);
+-            _mm512_store_si512(at, _mm512_or_si512(_mm512_and_si512(y, all8(L32)), _mm512_srli_epi64(_mm512_and_si512(v, all8(HI)), 24))); for (int j = 0; j < c; j++) _mm_prefetch((const char*)(M8 + at[j]), _MM_HINT_T0); }
++            _mm512_store_si512(at, _mm512_or_si512(_mm512_and_si512(y, all8(L32)), _mm512_srl_epi64(_mm512_and_si512(v, all8(HI)), _mm_cvtsi32_si128(HSH)))); for (int j = 0; j < c; j++) _mm_prefetch((const char*)(M8 + at[j]), _MM_HINT_T0); }
+         w.zero = ~_mm512_reduce_and_epi64(all) & 0x1111111111111111ull;      // letters with which a window of F is complete
+         Hash s; s.add(_mm512_reduce_add_epi64(s1), _mm512_reduce_add_epi64(s2)); s.add(w.x.v, (u64)w.x.p << 32 | w.q << 8 | w.g | 1 << 16); w.k = s.key(); memo.prefetch(w.k); _mm_prefetch((const char*)(M8 + at_(w.x)), _MM_HINT_T0);
+     }
+@@ -593,8 +640,8 @@
+ static u64 live_words = 0; static Tree given; static std::vector<Tree*> more_trees; static std::vector<Tree> kept; static bool keep = false, narrow_file = false;      // the windows that every round found, if they are kept; the other half is from a file with places of 32 bits; given = windows that count as won from the start; more_trees = other sets in use
+ static void collect(u64 expect = 0) {                                       // everything in use goes to the other half of the store
+     static std::atomic<u64>* to = nullptr; if (!to) to = room<std::atomic<u64>>(store.WORDS * 4);      // the new place of a block (at half its old place); 0 = not moved, 1 = a thread is on it
+-    const u64* o8 = M8; const u32* o4 = M4; const int from = store.now_; const u64 used = store.top; int b = store.bits; while (b < store.most && std::max(store.blocks(), expect) > 3ull << b >> 3) b++; if (b > store.bits) store.table(b); else parallel([&](int th) { const u64 n = store.mask + 1, a = n * th / THREADS, b = n * (th + 1) / THREADS; memset((void*)(store.tab + a), 0, (b - a) * 8); });
+-    const u64 clear = narrow_file ? ~HI : ~0ull; narrow_file = false; auto moved = [](u64 v, u64 p) { return Res{(v & ~HI) | (p >> 32) << 56, (u32)p}; };
++    const u64* o8 = M8; const u32* o4 = M4; const int from = store.now_; const u64 used = std::min<u64>(store.top, store.WORDS); int b = store.bits; while (b < store.most && std::max(store.blocks(), expect) > 3ull << b >> 3) b++; if (b > store.bits) store.table(b); else parallel([&](int th) { const u64 n = store.mask + 1, a = n * th / THREADS, b = n * (th + 1) / THREADS; memset((void*)(store.tab + a), 0, (b - a) * 8); });
++    const u64 clear = narrow_file ? ~HI : ~0ull; narrow_file = false; auto moved = [](u64 v, u64 p) { return Res{(v & ~HI) | upper(p), (u32)p}; };
+     auto go = [&](auto&& self, Res r, int q, int th, int d, bool ask) -> Res {
+         const u32 in = inner_(r.v) & letters_of(q); if (!in || stop == FULL) return r; const u64 at = at_(r); std::atomic<u64>& f = to[at >> 1]; u64 x = f.load(std::memory_order_acquire); const bool sh = THREADS > 1 && d + SHARE <= M; if (!x && sh && f.compare_exchange_strong(x, 1)) x = 0; if (x > 1) return moved(r.v, x); if (x && ask) return PEND;
+         Res k[16]; int l[16], c = 0; for (u32 z = in; z; z &= z - 1) l[c++] = __builtin_ctz(z); in_turn(c, sh ? th % c : 0, sh, k, [&](int i, bool ask) { return self(self, Res{o8[at + i] & clear, o4[2 * at - 1 - i]}, next_q(q, l[i]), th, d + 1, ask); }); u64 w[16]; u32 t[16]; for (int i = 0; i < c; i++) w[i] = k[i].v, t[i] = k[i].p;
+@@ -602,17 +649,17 @@
+     };
+     std::vector<Tree*> live{&T, &N, &given}; live.insert(live.end(), more_trees.begin(), more_trees.end()); for (auto& x : kept) live.push_back(&x); const int n = live.size() * W; std::vector<Res> out((size_t)n * THREADS);
+     for (;;) { store.use(from ^ 1); for (auto& m : store.mine) m.blocks = 0; parallel([&](int th) { Res* o = &out[(size_t)n * th]; for (int a = 0; a < n; a += W) { const Tree* X = live[a / W]; in_turn(W, th % W, THREADS > 1, o + a, [&](int i, bool ask) { const Res r = X->root[i]; return r.none() || r.eps() ? r : go(go, r, 0, th, 0, ask); }); } });
+-        if (stop != FULL || store.bits >= store.most) break; stop = 0; madvise((void*)to, used * 4 + 8, MADV_DONTNEED); store.table(store.bits + 1); }      // the table was too small: once more with a larger one
++        if (store.short_) die("out of places for the graph"); if (stop != FULL || store.bits >= store.most) break; stop = 0; madvise((void*)to, used * 4 + 8, MADV_DONTNEED); store.table(store.bits + 1); }      // the table was too small: once more with a larger one
+     for (int a = 0; a < n; a++) live[a / W]->root[a % W] = out[a]; for (Tree* X : live) X->fix(); live_words = store.top; madvise((void*)o8, used * 8, MADV_DONTNEED); madvise((void*)to, used * 4 + 8, MADV_DONTNEED); if (stop == FULL) die("out of room for the graph");
+ }
  // ---- a file with everything: the windows of the last round, all others, those of every round (if kept), and the part of the store that they use
  struct Head { u64 magic, W, K, SA, SB, CAP, size, round, sets, words; }; static constexpr u64 MAGIC = 0x3148504152475731ull, WIDE = 1ull << 63;      // WIDE: places of 40 bits
  static bool save_state(const std::string& f, int s, int r) {  // goes on with round r of size s
@@ -166,15 +270,28 @@
      auto get = [&](Tree& X) { X.clear(); for (int i = 0; i < W; i++) { u64 a[2]; if (fread(a, 16, 1, o) != 1) die("file is cut off"); X.root[i] = Res{narrow_file ? a[0] == ~0ull ? a[0] : a[0] & ~HI : a[0], (u32)a[1]}; } X.fix(); }; get(T); get(N); kept.resize(h.sets - 2); for (auto& x : kept) get(x); for (u64 at = 0; at < h.words;) { const u64 n = std::min<u64>(1 << 24, h.words - at); if (fread(M8 + at, 8, n, o) != n) die("file is cut off"); at += n; } fclose(o); store.top = h.words; s = h.size; r = h.round; collect(h.words / 4);
  }
  static void save(const char* f) {
-@@ -686,9 +727,9 @@
+@@ -686,9 +733,9 @@
      now(); W = atoi(argv[1]); K = atoi(argv[2]) - 1; THREADS = atoi(argv[3]); int last = 0, from = 0, logs = 1, mb = 25, tb = 25; double mem = 0, spare = 0.5, hours = 0; const char *savef = nullptr, *resume = nullptr, *listf = nullptr, *planf = nullptr, *target = nullptr; int near_d = 0; std::vector<Word> won_;
      for (int i = 4; i < argc; i++) { const char* a = argv[i]; auto val = [&](const char* k) { size_t n = strlen(k); return strncmp(a, k, n) ? nullptr : a + n; }; const char* v;
          if ((v = val("board="))) SA = 0, SB = 1, last = atoi(v) - 1; else if ((v = val("ends="))) SA = 1, SB = 0, last = atoi(v); else if ((v = val("size="))) { if (sscanf(v, "%d,%d,%d", &SA, &SB, &last) != 3) die("size=A,B,S"); }
 -        else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("save="))) savef = v; else if ((v = val("resume="))) resume = v; else if ((v = val("keep="))) keep = atoi(v); else if ((v = val("list="))) listf = v; else if ((v = val("plan="))) planf = v, keep = true; else if ((v = val("target="))) target = v; else if ((v = val("won="))) each_window(v, [&](const Word& w) { won_.push_back(w); }); else if ((v = val("near="))) near_d = atoi(v); else if ((v = val("mem="))) mem = atof(v); else if ((v = val("free="))) spare = atof(v); else if ((v = val("hours="))) hours = atof(v);
-+        else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("save="))) savef = v; else if ((v = val("resume="))) resume = v; else if ((v = val("keep="))) keep = atoi(v); else if ((v = val("list="))) listf = v; else if ((v = val("plan="))) planf = v, keep = true; else if ((v = val("target="))) target = v; else if ((v = val("won="))) each_window(v, [&](const Word& w) { won_.push_back(w); }); else if ((v = val("row="))) ROWD = atoi(v); else if ((v = val("alpha="))) ALPHA = atoi(v); else if ((v = val("valley="))) VALLEY = atoi(v); else if ((v = val("runs="))) RUNS = atoi(v); else if ((v = val("near="))) near_d = atoi(v); else if ((v = val("mem="))) mem = atof(v); else if ((v = val("free="))) spare = atof(v); else if ((v = val("hours="))) hours = atof(v);
-         else if ((v = val("log="))) logs = atoi(v); else if ((v = val("memo="))) mb = atoi(v); else if ((v = val("table="))) tb = atoi(v); else if ((v = val("half="))) HALF = atoi(v); else { fprintf(stderr, "unknown option %s\n", a); return 2; } }
+-        else if ((v = val("log="))) logs = atoi(v); else if ((v = val("memo="))) mb = atoi(v); else if ((v = val("table="))) tb = atoi(v); else if ((v = val("half="))) HALF = atoi(v); else { fprintf(stderr, "unknown option %s\n", a); return 2; } }
 -    if (W < 2 || W > MAXW || K < W || K > MAXK || THREADS < 1) die("sizes out of range"); setvbuf(stdout, nullptr, _IOLBF, 0); letters_for(K + 1); store.open(tb, 36); memo.open(mb); pool.open(THREADS); for (int i = 0; i < THREADS; i++) walk.push_back(new Walk), walk[i]->me = i, filter.push_back(new Filter), filter[i]->me = i; turner.open();
++        else if ((v = val("from="))) from = atoi(v); else if ((v = val("most="))) CAP = atoi(v) - 1; else if ((v = val("save="))) savef = v; else if ((v = val("resume="))) resume = v; else if ((v = val("keep="))) keep = atoi(v); else if ((v = val("list="))) listf = v; else if ((v = val("plan="))) planf = v, keep = true; else if ((v = val("target="))) target = v; else if ((v = val("won="))) each_window(v, [&](const Word& w) { won_.push_back(w); }); else if ((v = val("row="))) ROWD = atoi(v); else if ((v = val("alpha="))) ALPHA = atoi(v); else if ((v = val("valley="))) VALLEY = atoi(v); else if ((v = val("runs="))) RUNS = atoi(v); else if ((v = val("near="))) near_d = atoi(v); else if ((v = val("mem="))) mem = atof(v); else if ((v = val("free="))) spare = atof(v); else if ((v = val("hours="))) hours = atof(v);
++        else if ((v = val("log="))) logs = atoi(v); else if ((v = val("memo="))) mb = atoi(v); else if ((v = val("table="))) tb = atoi(v); else if ((v = val("half="))) HALF = atoi(v); else if ((v = val("skip="))) SKIP = (u64)atoi(v) << 32; else { fprintf(stderr, "unknown option %s\n", a); return 2; } }
 +    if (W < 2 || W > MAXW || K < W || K > MAXK || THREADS < 1) die("sizes out of range"); setvbuf(stdout, nullptr, _IOLBF, 0); letters_for(K + 1); store.open(tb, 36); memo.open(mb); pool.open(THREADS); for (int i = 0; i < THREADS; i++) walk.push_back(new Walk), walk[i]->me = i, filter.push_back(new Filter), filter[i]->me = i; turner.open(); if (ROWD >= 0) shape_tables(ROWD); if (ALPHA) alpha_tables(ALPHA); if (RUNS) runs_tables(RUNS);
      setup(last); if (!from) from = last; bool won = false; int rounds = 0, r0 = 1; double tl[10] = {}, tz = 0; auto lap = [&](int i) { const double t = now(); if (i) tl[i] += t - tz; tz = t; }; double tw = 0, tu = 0, tc = 0, saved = 0; Stat total; auto big = [](u64 x) { return (unsigned long long)x; };
      if (resume) { load_state(resume, from, r0); printf("%s: size %d, round %d, %llu windows\n", resume, from, r0, big(counter.all(T) + counter.all(N))); if (from > last) die("the file is past this limit"); }
      std::thread([=] { for (;; usleep(200000)) { if (mem && resident() > mem * 1e9) stop = 1; if (hours && now() > hours * 3600) stop = 2; if (free_memory() < spare * 1e9) stop = 3; } }).detach();
+@@ -701,7 +748,10 @@
+             if (r == 1) { Tree q; Walk::immediate(s == from && !resume ? 0 : s, s, q); if (s == from && !resume && (near_d || !won_.empty())) { if (near_d) Walk::near_ones(near_d, s, given); for (auto& w : won_) join_trees(given, both_ways(w)); without(given, given, true); join_trees(q, given); without(q, q, true); } without(q, T, false); join_trees(k, q); }
+             if (k.win() && !stop) { won = true; join_trees(T, N); if (keep) kept.push_back(k); N = k; break; }
+             const bool any = !k.empty(); lap(5); without(k, k, true); lap(6); join_trees(T, N); lap(7); without(T, k, false); lap(8); N = k; const double t2 = now();
+-            if (stop == FULL) { T = T0; N = N0; stop = 0; printf("  size %d round %d: more room is needed (%llu blocks, %.1f GB), once more\n", s, r, big(store.blocks()), store.top * 8e-9); collect(); r0 = r; r--; continue; }
++            if (stop == FULL) { T = T0; N = N0; stop = 0; printf("  size %d round %d: more room is needed (%llu blocks, %.1f GB), once more\n", s, r, big(store.blocks()), std::min<u64>(store.top, store.WORDS) * 8e-9); const bool places = store.short_.exchange(false); collect();
++                static int tried = -1; const bool twice = tried == s * 1000 + r; if (places) tried = s * 1000 + r;      // the second time in the same round: a clean store is too small too
++                if (places && twice) { printf("stopped in round %d of size %d after %.0f s: the graph needs %.1f GB before this round, and there are places for %.1f GB only\n", r, s, now(), store.top * 8e-9, store.WORDS * 8e-9); if (savef) save_state(savef, s, r); fflush(stdout); _exit(4); }
++                r0 = r; r--; continue; }
+             if (stop) { T = T0; N = N0; printf("stopped in round %d of size %d after %.0f s: %s\n", r, s, now(), stop == 1 ? "memory limit" : stop == 2 ? "time limit" : "the machine is short of memory"); memo.close(); stop = 9; if (savef) save_state(savef, s, r); fflush(stdout); _exit(3); }
+             if (keep && any) kept.push_back(N); const u64 top = store.top, made = store.blocks(); if (made > store.mask / 2 || top > std::max<u64>(4 * live_words, 1 << 22)) collect(); const double t3 = now(); tw += t1 - t0; tu += t2 - t1; tc += t3 - t2;
+             if (logs > 1) { memo.start(Memo::COUNT); counter.nodes = 0; const u64 a = counter.all(T), n1 = counter.nodes, b = counter.all(N); printf("  size %d round %d: found %llu, now %llu | nodes %llu + %llu, store %.2f GB | asked %.3g, new %.3g + %.3g (open %.3g), beginnings %.3g | walk %.3fs update %.3f %.3fs | %.1fs, %.2f GB\n", s, r, big(b), big(a + b), big(n1), big(counter.nodes - n1), top * 8e-9, (double)st.asked, (double)st.pre, (double)st.rec, (double)st.open, (double)st.made, t1 - t0, t2 - t1, t3 - t2, now(), resident() / 1e9); }
