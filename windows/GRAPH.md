@@ -109,4 +109,5 @@ g++ -O2 -march=native -std=c++17 -pthread closer.cpp -o closer
 - The wins 4 7 (`ends=9`), 6 10 (`ends=13`) and 8 13 (`ends=16`): `check_proof` and `check_strategy` accept what comes out of `plan=`.
 - `closer.cpp`: for all 199 windows of 6 11 with at most 5 letters the same answers as `graph.cpp` with `won=` (`ends=18`), and the same number of windows after 122 of them had been added one by one (`ends=16`).
 
-Limits: at most 28 letters in a window, cliques up to 10, 16 colours. The graph can have 2^36 words of 8 bytes with up to 14 colours, 2^32 with more.
+Limits: at most 31 letters in a window (28 with 16 colours; before 30 December 2026: 28), cliques up to 10, 16 colours. The files of `save=` are the same as before, so a run
+that stopped at 28 goes on with `resume=` and a larger `ends=`. The graph can have 2^36 words of 8 bytes with up to 14 colours, 2^32 with more.

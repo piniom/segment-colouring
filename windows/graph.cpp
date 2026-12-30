@@ -42,7 +42,7 @@
 #define MADV_NOHUGEPAGE MADV_NORMAL
 #endif
 using u128 = unsigned __int128; using u64 = uint64_t; using i64 = int64_t; using u32 = uint32_t; using i32 = int32_t; using u16 = uint16_t; using i16 = int16_t; using u8 = uint8_t; using i8 = int8_t;
-static constexpr int MAXW = 10, MAXK = 15, MAXM = 28, NONE = 99;
+static constexpr int MAXW = 10, MAXK = 15, MAXM = 31, NONE = 99;
 static int W, K, M, THREADS = 1, SA = 1, SB = 0, SMAX, CTX, WO, WC, WL;   // clique size, colours, letters, threads, size = SA * end points + SB * intervals <= SMAX; size of an open interval at the left cut, of a left end, of a right end, of the larger one
 #define INL inline __attribute__((always_inline))
 static inline u32 below(int i) { return (1u << i) - 1; }
@@ -72,11 +72,12 @@ static struct Pool {
 template <class F> static void parallel(F f, bool small = false, int most = 1 << 20) { const int m = std::min(THREADS, most); if (small || m < 2) { f(0); return; } pool.run(m, [](void* w, int i) { (*(F*)w)(i); }, &f); }
 // f(i, thread) for all i < n, step of them at a time
 template <class F> static void tasks(size_t n, F f, bool small = false, size_t step = 1) { std::atomic<size_t> at{0}; parallel([&](int th) { for (size_t i; (i = at.fetch_add(step)) < n;) for (size_t j = i; j < std::min(n, i + step); j++) f(j, th); }, small || n < 2); }
-// ---- windows as numbers: 4 bits for the intervals open at the left cut, 4 bits per letter, the number of letters in the last 5 bits
+// ---- windows as numbers: 4 bits for the intervals open at the left cut, 4 bits per letter. With at most 14 colours the places after the last letter hold 15 (up to 31 letters), with 15 colours the last 5 bits hold the number of letters (up to 28)
 struct Word { int o = 0, m = 0; i8 a[MAXM + 8]; };            // with colour names: 0..o-1 are open at the left cut (oldest first), -1 = right end
-static inline int len_of(u128 k) { return (int)((u64)k & 31); }
 static inline int open_of(u128 k) { return (int)(k >> 124); }
 static inline int letter(u128 k, int i) { return (int)(k >> (120 - 4 * i)) & 15; }
+static inline int len_of(u128 k) { if (K > 14) return (int)((u64)k & 31); int n = MAXM; while (n && letter(k, n - 1) == 15) n--; return n; }
+static inline u128 ends_at(u128 k, int m) { return k | (K > 14 ? (u128)m : ((u128)1 << 4 * (MAXM - m)) - 1); }      // a number with m letters is complete
 static inline u128 put(u128 k, int i, int r) { return k | (u128)r << (120 - 4 * i); }
 static inline int common(u128 a, u128 b) { u128 x = a ^ b; u64 h = x >> 64; int z = h ? __builtin_clzll(h) : (u64)x ? 64 + __builtin_clzll((u64)x) : 128; return z / 4 - 1; }     // equal letters at the front, -1: other left cut
 static Word decode(u128 k) {
@@ -85,7 +86,7 @@ static Word decode(u128 k) {
     return w;
 }
 static u128 encode(const Word& w) {                           // other colours may have any names below 32
-    u8 L[40]; int u = w.o, h = w.o; for (int i = 0; i < u; i++) L[i] = u - 1 - i; u128 k = (u128)w.o << 124 | w.m;
+    u8 L[40]; int u = w.o, h = w.o; for (int i = 0; i < u; i++) L[i] = u - 1 - i; u128 k = ends_at((u128)w.o << 124, w.m);
     for (int i = 0; i < w.m; i++) { if (w.a[i] < 0) { h--; continue; } int at = h; while (at < u && L[at] != w.a[i]) at++; k = put(k, i, at - h + 1); if (at == u) u++; for (int j = at; j > 0; j--) L[j] = L[j - 1]; L[0] = w.a[i]; h++; }
     return k;
 }
@@ -615,12 +616,12 @@ static void load_state(const char* f, int& s, int& r) {
     auto get = [&](Tree& X) { X.clear(); for (int i = 0; i < W; i++) { u64 a[2]; if (fread(a, 16, 1, o) != 1) die("file is cut off"); X.root[i] = Res{narrow_file ? a[0] == ~0ull ? a[0] : a[0] & ~HI : a[0], (u32)a[1]}; } X.fix(); }; get(T); get(N); kept.resize(h.sets - 2); for (auto& x : kept) get(x); for (u64 at = 0; at < h.words;) { const u64 n = std::min<u64>(1 << 24, h.words - at); if (fread(M8 + at, 8, n, o) != n) die("file is cut off"); at += n; } fclose(o); store.top = h.words; s = h.size; r = h.round; collect(h.words / 4);
 }
 static void save(const char* f) {
-    if (!build_tables(M)) { printf("numbers too large for %s\n", f); return; } std::vector<u64> s; auto go = [&](auto&& self, Res r, int q, u128 k, int d) -> void { for (int j = 0; j <= last_of(q); j++) { const int x = get_nib(r.v, j); if (x == 15) continue; const u128 y = put(k, d, j); if (!x) s.push_back(old_rank(decode(y | (u32)(d + 1)))); else self(self, kid(r, j, q), next_q(q, j), y, d + 1); } };
+    if (!build_tables(M)) { printf("numbers too large for %s\n", f); return; } std::vector<u64> s; auto go = [&](auto&& self, Res r, int q, u128 k, int d) -> void { for (int j = 0; j <= last_of(q); j++) { const int x = get_nib(r.v, j); if (x == 15) continue; const u128 y = put(k, d, j); if (!x) s.push_back(old_rank(decode(ends_at(y, d + 1)))); else self(self, kid(r, j, q), next_q(q, j), y, d + 1); } };
     for (int o = 0; o < W; o++) if (!T.root[o].none() && !T.root[o].eps()) go(go, T.root[o], 0, (u128)o << 124, 0); std::sort(s.begin(), s.end());
     FILE* o = fopen(f, "wb"); if (!o) { printf("cannot write %s\n", f); return; } u64 h[8] = {(u64)W, (u64)K, (u64)M, (u64)SA, (u64)SB, (u64)SMAX, 99, s.size()}; bool ok = fwrite(h, 8, 8, o) == 8 && fwrite(s.data(), 8, s.size(), o) == s.size(); ok = !fclose(o) && ok; printf("%s: %zu windows%s\n", f, s.size(), ok ? "" : ", FAILED");
 }
 static void setup(int smax) {
-    SMAX = smax; CTX = SB; WC = SA; WO = SA + SB; WL = std::max(WO, WC); M = 0; for (int o = 0; o < W; o++) for (int r = 0; r < W; r++) for (int up = 0; up <= 60; up++) { int down = o + up - r; if (down >= 0 && CTX * o + WO * up + WC * down <= SMAX) M = std::max(M, up + down); } if (M > MAXM) die("windows too long");
+    SMAX = smax; CTX = SB; WC = SA; WO = SA + SB; WL = std::max(WO, WC); M = 0; for (int o = 0; o < W; o++) for (int r = 0; r < W; r++) for (int up = 0; up <= 60; up++) { int down = o + up - r; if (down >= 0 && CTX * o + WO * up + WC * down <= SMAX) M = std::max(M, up + down); } if (M > (K > 14 ? 28 : MAXM)) die("windows too long");
 }
 static size_t resident() { FILE* f = fopen("/proc/self/statm", "r"); long a = 0, b = 0; if (f) { if (fscanf(f, "%ld %ld", &a, &b) != 2) b = 0; fclose(f); } return (size_t)b * sysconf(_SC_PAGESIZE); }
 static double free_memory() { FILE* f = fopen("/proc/meminfo", "r"); if (!f) return 1e18; char l[128]; double x = 1e18; while (fgets(l, 128, f)) if (sscanf(l, "MemAvailable: %lf", &x) == 1) { x *= 1024; break; } fclose(f); return x; }
@@ -657,7 +658,7 @@ template <class F> static void each_window(const char* a, F f) { if (strchr(a, '
 static int make_plan(const char* file, const char* target) {
     static constexpr int GIVEN = 99;
     const int R = kept.size(); std::vector<Tree> upto(R + 1); std::vector<double> cost(R + 1, 0); u64 sum = 0; for (int i = 1; i <= R; i++) { upto[i] = upto[i - 1]; join_trees(upto[i], kept[i - 1]); memo.start(Memo::COUNT); sum += counter.all(kept[i - 1]); cost[i] = std::pow(2.0, 0.3 * std::log2(2.0 + sum)); }
-    std::vector<std::vector<u128>> todo(R + 2); Words plan; int R1 = R + 1; u128 aim = 0; if (target) { const Word w = parse(target); for (R1 = 1; R1 <= R; R1++) { const Cuts c(w); bool in = false; for (int b = 0; b <= w.m && !in; b++) in = first_end(upto[R1], w, c, b) >= 0; if (in) break; } if (R1 > R) { printf("%s does not win\n", target); return 1; } printf("%s wins in round %d of %d\n", target, R1, R); aim = same_as(w); }
+    std::vector<std::vector<u128>> todo(R + 2); Words plan; int R1 = R + 1; u128 aim = same_as(Word()); if (target) { const Word w = parse(target); for (R1 = 1; R1 <= R; R1++) { const Cuts c(w); bool in = false; for (int b = 0; b <= w.m && !in; b++) in = first_end(upto[R1], w, c, b) >= 0; if (in) break; } if (R1 > R) { printf("%s does not win\n", target); return 1; } printf("%s wins in round %d of %d\n", target, R1, R); aim = same_as(w); }
     plan[aim] = {(i16)R1, -1, -1}; todo[R1].push_back(aim); struct Job { u128 k; int gl, gr; std::vector<std::pair<u128, int>> need; }; double last = now();
     for (int B = R + 1; B >= 1; B--) for (size_t at = 0; at < todo[B].size();) {
         const size_t n = std::max<size_t>(1, std::min<size_t>((todo[B].size() - at) / 4, 4096)); std::vector<Job> job(n); std::atomic<int> bad{0}; for (size_t i = 0; i < n; i++) job[i] = {todo[B][at + i], -1, -1, {}}; at += n;
