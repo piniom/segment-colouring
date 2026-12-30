@@ -78,11 +78,12 @@ Times are for 4 cores. The numbers change a little from run to run, because the 
 
 ## 11 colours with cliques of 6: open
 
-State of 29 December 2026, 22:30. 11 is the most that is possible (2 * 6 - 1), so this is the first clique size for which the answer is not known.
+State of 30 December 2026, 04:00. 11 is the most that is possible (2 * 6 - 1), so this is the first clique size for which the answer is not known. All that is known and all that was
+tried is in `ELEVEN.md`, here is the short version.
 
 - With at most 25 free end points Builder loses: 8,346,296,895 smallest windows (`graph.cpp` of branch `claude/project-thread-q8qdk2`, 24 minutes and
   11.3 GB on 4 cores). That does not settle the question.
-- A win looks more likely than a loss, but at a much larger limit. Take the smallest `ends=` with which some window wins that has nowhere more than `d`
+- If it is a win, then only at a much larger limit. Take the smallest `ends=` with which some window wins that has nowhere more than `d`
   intervals above each other:
 
   | cliques, colours | d = 6 | 5 | 4 | 3 | 2 | 1 | empty board |
@@ -138,6 +139,10 @@ stored window. The size of a window is `A * (end points inside) + B * (intervals
 | `write_proof.cpp`, `check_proof.cpp` | a plan as a proof with line numbers, and its separate checker |
 | `strategy.cpp`, `check_strategy.cpp` | a plan as a strategy file, and a separate checker for strategy files |
 | `slim.cpp` | the shortest plan it can find for small order files: `slim <plan file> <rounds> <seed> <order file> [order file ...]` |
+| `shrink.cpp` | the same for large plans, with many threads, from plan or proof files: `shrink <omega> <C> <out.plan> <rounds> <seconds> <threads> <seed> <file> [file ...]` |
+| `mfold.cpp` | the game in which every interval gets m colours: `mfold <omega> <m> <colours of the Algorithm> <ends> [threads] [show]` |
+| `run_case.sh`, `run_611.sh` | one case with more and more end points on a large machine; can be stopped and continued |
+| `ELEVEN.md` | 11 colours with cliques of 6: what is known, what was tried |
 | `proof.cpp`, `proof2.cpp`, `proof3.cpp` | older: plan and strategy in one program. `proof3` improves the plan several times, with prices learned from the last one |
 | `peek.cpp`, `pick.cpp`, `join.cpp` | show the small windows of an order file; take them out as a file for `load=`; put several order files together |
 | `count.cpp` | counts the positions with few intervals that win because of a file of windows, to compare with the older solvers |
