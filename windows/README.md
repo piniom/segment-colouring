@@ -78,10 +78,12 @@ Times are for 4 cores. The numbers change a little from run to run, because the 
 
 ## 11 colours with cliques of 6: open
 
-State of 30 December 2026, 04:00. 11 is the most that is possible (2 * 6 - 1), so this is the first clique size for which the answer is not known. All that is known and all that was
+State of 30 December 2026, 16:30. 11 is the most that is possible (2 * 6 - 1), so this is the first clique size for which the answer is not known. All that is known and all that was
 tried is in `ELEVEN.md`, here is the short version.
 
-- With at most 25 free end points Builder loses: 8,346,296,895 smallest windows (`graph.cpp` of branch `claude/project-thread-q8qdk2`, 24 minutes and
+- **Final for a part of the game:** Builder loses on every board on which never more than 4 intervals are pairwise disjoint. With this limit the list of smallest windows is finite, and it is
+  complete: 91,475,496,641 windows (`limits.sh`, `alpha=4`, 3 hours on 72 threads). With 5 or more it is open.
+- With at most 26 free end points Builder loses: 36,029,235,801 smallest windows (25: 8,346,296,895 windows, `graph.cpp` of branch `claude/project-thread-q8qdk2`, 24 minutes and
   11.3 GB on 4 cores). That does not settle the question.
 - If it is a win, then only at a much larger limit. Take the smallest `ends=` with which some window wins that has nowhere more than `d`
   intervals above each other:
@@ -141,6 +143,7 @@ stored window. The size of a window is `A * (end points inside) + B * (intervals
 | `slim.cpp` | the shortest plan it can find for small order files: `slim <plan file> <rounds> <seed> <order file> [order file ...]` |
 | `shrink.cpp` | the same for large plans, with many threads, from plan or proof files: `shrink <omega> <C> <out.plan> <rounds> <seconds> <threads> <seed> <file> [file ...]` |
 | `mfold.cpp` | the game in which every interval gets m colours: `mfold <omega> <m> <colours of the Algorithm> <ends> [threads] [show]` |
+| `rowg.sh`, `limits.sh` | make two more solvers from `graph.cpp` (branch `claude/project-thread-q8qdk2`): lists of rows (`row=`), and limits that make a loss final: at most P pairwise disjoint intervals (`alpha=`), at most R turns (`runs=`). See `ELEVEN.md` |
 | `run_case.sh`, `run_611.sh` | one case with more and more end points on a large machine; can be stopped and continued |
 | `ELEVEN.md` | 11 colours with cliques of 6: what is known, what was tried |
 | `proof.cpp`, `proof2.cpp`, `proof3.cpp` | older: plan and strategy in one program. `proof3` improves the plan several times, with prices learned from the last one |
