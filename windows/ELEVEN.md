@@ -1,6 +1,6 @@
 # 11 colours with cliques of 6: what is known, what was tried
 
-State of 31 December 2026, 03:40 (Warsaw). The question is **open**. Everything here is Claude's work and has not been reviewed by a person. "End points" are the
+State of 31 December 2026, 05:10 (Warsaw). The question is **open**. Everything here is Claude's work and has not been reviewed by a person. "End points" are the
 free end points of a window (`ends=`), see `README.md`. `w` is the clique size, `C` the number of colours that Builder wants to force, 6 11 means w = 6 and C = 11.
 
 ## Short answer
@@ -294,7 +294,7 @@ Least S of a win, m = w - k:
 All known values except one fit S(k, m) = S(k - 1, m) + S(k - 1, m - 1) with S(0, m) = 1, 2, 5, 10, 20. The exception is the full game with cliques of 4, which needs 9 and not 10. For cliques of 5 the values are 5, 10, 15, 20. This is
 only a pattern. For cliques of 6 it predicts 6, 14, 22, 30, 38 for k = 4, 3, 2, 1, 0 (6 and 14 are known). The lists get about three times longer with every end point, so 38 is far out of reach for a list.
 
-**Any colours.** 4 7 is won (N = 5: S = 10, N = 6: S = 9): first A | A, then A | B | A, A | B | C, the empty board. 5 9: N = 2 is a final loss (524,592 windows), N = 5 is lost up to S = 15 (72,704,307). 6 11: N = 1 and N = 2 are final losses (17,298 and
+**Any colours.** 4 7 is won (N = 5: S = 10, N = 6: S = 9): first A | A, then A | B | A, A | B | C, the empty board. 5 9: N = 2 is a final loss (524,592 windows), N = 5 is lost up to S = 16 (340,430,372; S = 17 was stopped for lack of memory after 1,493,310,843 windows). 6 11: N = 1 and N = 2 are final losses (17,298 and
 296,052,913). A | A has very short proofs: 7 lines for cliques of 3, 31 for cliques of 4. The stable row of A for cliques of 5 has one with 35,595 lines.
 
 **Which rows Builder needs.** Let L be a set of colour words closed under taking parts. The Algorithm can keep a row of separate intervals inside L exactly if at every place of every word some colour can be inserted so that the word stays in L. So Builder
@@ -315,6 +315,19 @@ same w - 1 colours in every separate clique, each time in another order than in 
 **Any number of colours.** Stable rows of cliques of k with C colours: up to C = w + floor((w + k) / 2) Builder wins with S = C - 1 - k, that is one end point for every other colour of the Algorithm (checked for w = 3 to 8 and all k where the list is
 short). Beyond this limit he needs more. First values there: 4 7 with k = 1: 7 instead of 5; 5 9 with k = 1 and 2: 15 and 10 instead of 7 and 6; 6 10 with k = 1: 10 instead of 8; 6 11 with k = 3: 14 instead of 7; more than 14 for 7 12 with k = 1,
 more than 13 for 8 13 with k = 1 and for 8 14 with k = 3. For k = 0 the limit is the old bound floor(3w / 2).
+
+**Two free levels, every k, by hand** (stable row of k-cliques, w = k + 2, C = 2w - 1, k + 2 other colours). In a gap between two neighbouring cliques look at the last interval p that ends in the gap after covering the middle of the left clique, and the
+first interval q that begins in the gap and covers the middle of the right one. If p and q are disjoint and have different colours, Builder fills the gap with k intervals that cross it and wins. So p and q always have the same colour. Now he puts a new
+clique Z into the gap between them. The new q' in the left half must have the colour of p, the new p'' in the right half the colour of q, but q' and p'' meet in the middle of Z. With three free levels this argument alone is not enough: if only this
+kind of ending counts, the list is complete with 208 windows and Builder loses, whatever the number of colours. So for long equal cliques the Algorithm probably survives a stable row, although Builder wins for k = 0, 1, 2, 3.
+
+**No counting of colours.** A new interval needs a new colour if it meets 2w - 2 different ones. The board that does this is always the same: 2w - 2 intervals in a row, each meets the next w - 2, all colours different. Take this as the goal and give
+the Algorithm as many colours as it likes. Builder still reaches it for w = 3 (5 end points, a plan with 11 lines) and w = 4 (9 end points), so his win there is a pure pattern. For w = 5 the Algorithm does better with more colours: with 11 instead of 8
+colours and at most 4 pairwise disjoint intervals there is no such row up to 22 end points (18 to 22: 5,327,992, 11,247,626, 52,284,728, 80,408,519 and 217,003,679 windows), where 8 colours lose.
+
+**Two guesses that contradict each other.** All values and bounds known on 31 December (3, 5, 7, 9 exact; at least 10, 12, 13, 15 for w = 6 to 9, 20 for w = 12, and the general bounds 21w/13 and 55w/34) fit *floor(1.618 w) + 1, at most 2w - 1*, with
+the golden ratio. It would make 6 11 a loss. The formula *(8w + 2P - 3) / 5* fits all finished lists too and gives 2w - 1 for P = w - 1, so a win of 6 11 with P = 5. The first guess only repeats what our plans reach today, the second one is checked only
+up to P = 4. So neither is a reason to believe in a win or a loss.
 
 **First step.** Two neighbouring cliques of w - 1 that are not won at once need P = w - 1 (true for w = 3, 4, 5). So it is no sign of a loss that 6 11 has no such pair with P up to 4.
 
