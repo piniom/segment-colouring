@@ -286,12 +286,13 @@ Least S of a win, m = w - k:
 
 | k | m = 2 | 3 | 4 | 5 |
 |---|---|---|---|---|
-| 0 (the full game with cliques of m) | 2 | 5 | 10 | 20 |
+| 0 (the full game with cliques of m) | 2 | 5 | 9 (10 with N = 5) | 20 |
 | 1 | 3 | 7 | 15 | lost up to 23 with N = 3 |
 | 2 | 4 | 10 | lost up to 21 with N = 6 | |
 | 3 | 5 | 14 | | |
 
-All nine known values fit S(k, m) = S(k - 1, m) + S(k - 1, m - 1). This is only a pattern. It predicts 22 for k = 2, m = 4 and 30 for k = 1, m = 5.
+All known values except one fit S(k, m) = S(k - 1, m) + S(k - 1, m - 1) with S(0, m) = 1, 2, 5, 10, 20. The exception is the full game with cliques of 4, which needs 9 and not 10. For cliques of 5 the values are 5, 10, 15, 20. This is
+only a pattern. For cliques of 6 it predicts 6, 14, 22, 30, 38 for k = 4, 3, 2, 1, 0 (6 and 14 are known). The lists get about three times longer with every end point, so 38 is far out of reach for a list.
 
 **Any colours.** 4 7 is won (N = 5: S = 10, N = 6: S = 9): first A | A, then A | B | A, A | B | C, the empty board. 5 9: N = 2 is a final loss (524,592 windows), N = 5 is lost up to S = 15 (72,704,307). 6 11: N = 1 and N = 2 are final losses (17,298 and
 296,052,913). A | A has very short proofs: 7 lines for cliques of 3, 31 for cliques of 4. The stable row of A for cliques of 5 has one with 35,595 lines.
@@ -305,7 +306,15 @@ needs a set of won rows that no such L with 10 colours avoids. The Algorithm avo
 w = 6: 9 (P = 2), more than 13 (P = 4); w = 7: 9 (P = 2), 13 (P = 3). For P = 3 and odd w this is 2w - 1.
 
 **Free cliques** (separate cliques cost nothing, at most D other end points, at most P pairwise disjoint intervals). 6 11: D = 0 and 1 with P up to 5 (588,131,109 and 2,635,348,707 windows) and D = 2 with P = 4 (51,085,586) are final losses. 5 9 with free
-single intervals only: D = 12, P = 4 (6,246,856) and D = 10, P = 5 (1,656,362) are final losses; the only rows of single intervals won there contain A | B | A | B.
+single intervals only: D = 12, P = 4 (6,246,856) and D = 10, P = 5 (1,656,362) are final losses, and D = 12, P = 5 is **won** (20 end points; 402,855, 1,529,006, 7,479,255 and 18,288,305 windows with 16 to 19). Boards that are only rows of
+separate cliques (D = 0): won for 3 5 (P = 2) and 4 7 (P = 4, a strategy of 288 positions), lost for 5 9 with P up to 7 (137,916,729,150 windows in only 238,000 nodes, two minutes). They can't be a plan for every size: the Algorithm can use the
+same w - 1 colours in every separate clique, each time in another order than in both neighbours, and then no pair is won at once. 5 9 with D = 1, P = 6: no win up to 32 end points (3,416,163,868 windows).
+
+**Repeats are not the expensive part.** 4 7 with A | A given as won everywhere, or A | A and A | B | A: the empty board needs exactly as many end points as before.
+
+**Any number of colours.** Stable rows of cliques of k with C colours: up to C = w + floor((w + k) / 2) Builder wins with S = C - 1 - k, that is one end point for every other colour of the Algorithm (checked for w = 3 to 8 and all k where the list is
+short). Beyond this limit he needs more. First values there: 4 7 with k = 1: 7 instead of 5; 5 9 with k = 1 and 2: 15 and 10 instead of 7 and 6; 6 10 with k = 1: 10 instead of 8; 6 11 with k = 3: 14 instead of 7; more than 14 for 7 12 with k = 1,
+more than 13 for 8 13 with k = 1 and for 8 14 with k = 3. For k = 0 the limit is the old bound floor(3w / 2).
 
 **First step.** Two neighbouring cliques of w - 1 that are not won at once need P = w - 1 (true for w = 3, 4, 5). So it is no sign of a loss that 6 11 has no such pair with P up to 4.
 
