@@ -1,0 +1,31 @@
+  1  ABC[a(DbEcF]efd)                    ABC[*a(DbEcF+]efd)                       
+  2  AB(C[abDc)EF]def                    AB(C[*abDc)EF+]def                       
+  3  AB(C[aDc)EbF]def                    AB(C[*aDc)EbF+]def                       
+  4  AB(C[abDc)EA]dea                    AB(C[*abDc)E+A]dea                        3
+  5  ABC[a(DbcEd)BA]eba                  ABC[a(Db*cEd)BA+]eba                      1
+  6  ABC[a(DbcEd)BF]ebf                  ABC[a(Db*cEd)B+F]ebf                      1 3
+  7  AB(C[abDc)ABd(C]abc)                AB(C[abDc)*ABd(C+]abc)                    4
+  8  ABC[a(DbcEd)Be(Db]d)                ABC[a(DbcEd)B*e(Db+]d)                    5 6 7
+  9  AB(C[abDc)EBd(Ce]bc)                AB(C[abDc)E*Bd(Ce+]bc)                    2 4
+ 10  AB(C[abDc)Bd(C]bc)                  AB(C[abDc)*Bd(C+]bc)                      7 9
+ 11  AB(C[abDc)Ed(Ce]c)                  AB(C[abDc)E*d(Ce+]c)                      2 4 9
+ 12  A[B(CabAc)Ba(C]bc)                  A[*B(Ca+bAc)Ba(C]bc)                      10
+ 13  AB[(CabAc)Da(Cd]c)                  AB[*(Cab+Ac)Da(Cd]c)                      10 11
+ 14  ABC[a(DbcAd)Ba(Db]d)                ABC[*a(Dbc+Ad)Ba(Db]d)                    11
+ 15  ABC[a(DbcEd)e(D]d)                  ABC[a(DbcEd)*e(D+]d)                      8 10 11
+ 16  A[B(CabAc)a(C]c)                    A[B(CabAc)*a(C+]c)                        12 13
+ 17  ABC[a(DbcAd)a(D]d)                  ABC[a(DbcAd)*a(D+]d)                      10 11 14
+ 18  A(B[b)CDa(AcdBa)b(A]a)              A(B[*b)CDa+(AcdBa)b(A]a)                  15
+ 19  A[(BaAb)a(B]b)                      A[*(Ba+Ab)a(B]b)                          16
+ 20  (A[a)BC(AbcDa)d(A]a)                (A[*a)BC+(AbcDa)d(A]a)                    15 17
+ 21  (A[a)BC(DbcAd)a(D]d)                (A[*a)BC+(DbcAd)a(D]d)                    15 18
+ 22  A(B[b)BCa(AbcDa)d(A]a)              A(B[*b)BCa+(AbcDa)d(A]a)                  15 17
+ 23  A(B[b)CBa(AcbDa)d(A]a)              A(B[*b)CBa+(AcbDa)d(A]a)                  15 17
+ 24  A(B[b)CDa(AcdEa)e(A]a)              A(B[*b)CDa+(AcdEa)e(A]a)                  15 17
+ 25  (A[a)AB(CabDc)d(C]c)                (A[*a)AB+(CabDc)d(C]c)                    15 17 22
+ 26  (A[a)BA(CbaDc)d(C]c)                (A[*a)BA+(CbaDc)d(C]c)                    15 17 23
+ 27  (A[a)BC(DbcEd)e(D]d)                (A[*a)BC+(DbcEd)e(D]d)                    15 17 24
+ 28  [AB(CabDc)d(C]c)                    [(*)AB(CabDc)d(C]c)                       20 21 25 26 27
+ 29  [A(BaCb)c(B]b)                      [*A(B+aCb)c(B]b)                          16 28
+ 30  [A(Bab)(B]b)                        [A(Ba*b)+(B]b)                            19 29
+ 31  [(Aa)(A]a)                          [*(A+a)(A]a)                              30

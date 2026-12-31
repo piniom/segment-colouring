@@ -1,0 +1,22 @@
+  1  ABC[a(bDcE]de                       ABC[*a(bDcE+]de                          
+  2  AB{(}[abC)DE]cde                    AB{(}[*abC)DE+]cde                       
+  3  AB{(}[aC)DbE]cde                    AB{(}[*aC)DbE+]cde                       
+  4  AB{(}[abC)DA]cda                    AB{(}[*abC)D+A]cda                        3
+  5  ABC[a(bcD)BA]dba                    ABC[a(b*cD)BA+]dba                        1
+  6  ABC[a(bcD)BE]dbe                    ABC[a(b*cD)B+E]dbe                        1 3
+  7  AB{(}[abC)ABc(]ab                   AB{(}[abC)*ABc(+]ab                       4
+  8  ABC[a(bcD)Bd(b]                     ABC[a(bcD)B*d(b+]                         5 6 7
+  9  AB{(}[abC)DBc(d]b                   AB{(}[abC)D*Bc(d+]b                       2 4
+ 10  AB{(}[abC)Bc(]b                     AB{(}[abC)*Bc(+]b                         7 9
+ 11  AB{(}[abC)Dc(d]                     AB{(}[abC)D*c(d+]                         2 4 9
+ 12  A[B(abA)Ba(]b                       A[*B(a+bA)Ba(]b                           10
+ 13  AB[(abA)Ca(c]                       AB[*(ab+A)Ca(c]                           10 11
+ 14  ABC[a(bcA)Ba(b]                     ABC[*a(bc+A)Ba(b]                         11
+ 15  ABC[a(bcD)d(]                       ABC[a(bcD)*d(+)()(]                       8 10 11
+ 16  A[B(abA)a(]                         A[B(abA)*a(+]                             12 13
+ 17  ABC[a(bcA)a(]                       ABC[a(bcA)*a(+]                           10 11 14
+ 18  A[(aA)a(]                           A[*(a+A)a(]                               16
+ 19  {(}[)AB(abC)c(]                     {(}[)(*)AB+(abC)c()(]                     15 17
+ 20  {(}[)A(aB)b(]                       {(}[)()()*A(+aB)b(]                       16 19
+ 21  {(}[)A(a)(]                         {(}[)A(a*)+(]                             18 20
+ 22  {(}[)()(]                           {(}[)*(+)()()(]                           21
