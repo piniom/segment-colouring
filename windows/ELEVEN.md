@@ -279,7 +279,7 @@ win stays a win). A window has at most N end points of the row and S end points 
 - *Stable row* (`rowview.cpp`): every new separate clique of k intervals gets the same colours in the same order. A win only counts under this assumption.
 - *Any colours* (`anyrow.cpp`, k = 1): the Algorithm colours the new single intervals as it likes. This is the full game, a win is a win of w C.
 
-**Stable rows for 6 11.** Builder wins for k = 4 (by hand, S = 6) and k = 3 (computer, S = 14). Open for k = 2 (N = 4 and 5 are final losses with 6,417,846 and 16,686,647 windows, N = 6 lost up to S = 21 with 399,628,965) and k = 1 (N = 1 and 2 final
+**Stable rows for 6 11.** Builder wins for k = 4 (by hand, S = 6) and k = 3 (computer, S = 14). Open for k = 2 (N = 4 and 5 are final losses with 6,417,846 and 16,686,647 windows, N = 6 lost up to S = 20 with 336,851,945, N = 8 up to S = 18 with 534,616,160) and k = 1 (N = 1 and 2 final
 losses with 17,298 and 212,407,435, N = 3 lost up to S = 23 with 11,332,159,165).
 
 Least S of a win, m = w - k:
@@ -288,7 +288,7 @@ Least S of a win, m = w - k:
 |---|---|---|---|---|
 | 0 (the full game with cliques of m) | 2 | 5 | 9 (10 with N = 5) | 20 |
 | 1 | 3 | 7 | 15 | lost up to 23 with N = 3 |
-| 2 | 4 | 10 | lost up to 21 with N = 6 | |
+| 2 | 4 | 10 | lost up to 20 with N = 6 | |
 | 3 | 5 | 14 | | |
 
 All known values except one fit S(k, m) = S(k - 1, m) + S(k - 1, m - 1) with S(0, m) = 1, 2, 5, 10, 20. The exception is the full game with cliques of 4, which needs 9 and not 10. For cliques of 5 the values are 5, 10, 15, 20. This is
