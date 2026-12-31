@@ -1,6 +1,6 @@
 # 11 colours with cliques of 6: what is known, what was tried
 
-State of 31 December 2026, 05:10 (Warsaw). The question is **open**. Everything here is Claude's work and has not been reviewed by a person. "End points" are the
+State of 31 December 2026, 08:15 (Warsaw). The question is **open**. Everything here is Claude's work and has not been reviewed by a person. "End points" are the
 free end points of a window (`ends=`), see `README.md`. `w` is the clique size, `C` the number of colours that Builder wants to force, 6 11 means w = 6 and C = 11.
 
 ## Short answer
@@ -326,14 +326,51 @@ the Algorithm as many colours as it likes. Builder still reaches it for w = 3 (5
 colours and at most 4 pairwise disjoint intervals there is no such row up to 22 end points (18 to 22: 5,327,992, 11,247,626, 52,284,728, 80,408,519 and 217,003,679 windows), where 8 colours lose.
 
 **Two guesses that contradict each other.** All values and bounds known on 31 December (3, 5, 7, 9 exact; at least 10, 12, 13, 15 for w = 6 to 9, 20 for w = 12, and the general bounds 21w/13 and 55w/34) fit *floor(1.618 w) + 1, at most 2w - 1*, with
-the golden ratio. It would make 6 11 a loss. The formula *(8w + 2P - 3) / 5* fits all finished lists too and gives 2w - 1 for P = w - 1, so a win of 6 11 with P = 5. The first guess only repeats what our plans reach today, the second one is checked only
+the golden ratio. It would make 6 11 a loss. (Correction, 07:30: another thread now has floor((47w + 11) / 29) colours for every w >= 3, that is 1.6207w, which is more than this guess from w = 254 on. If that proof is right, the guess is wrong for large w.) The formula *(8w + 2P - 3) / 5* fits all finished lists too and gives 2w - 1 for P = w - 1, so a win of 6 11 with P = 5. The first guess only repeats what our plans reach today, the second one is checked only
 up to P = 4. So neither is a reason to believe in a win or a loss.
 
-**First step.** Two neighbouring cliques of w - 1 that are not won at once need P = w - 1 (true for w = 3, 4, 5). So it is no sign of a loss that 6 11 has no such pair with P up to 4.
+**First step** (corrected, 07:05). Two neighbouring cliques of w - 1 that are not won at once: the first such pair is ABCD | BCDE for 5 9, a shift by one colour, with 14 end points and P = 3 (and ABCD | BCDA). For 4 7 it is ABC | BCD with 9 end points and P = 3, for
+3 5 AB | BC with P = 2. Short proofs have 6, 10 and 19 lines for w = 3, 4, 5. With P = 4 ABCD | ABCE follows with 19 end points, all other 200 pairs only with 20 to 22. For 6 11 there is no such pair with P = 4 or with up to 24 end points.
 
 **What did not help here**: a limit on turns of beginnings and ends (`rowlim.cpp`, `anylim.cpp`), no limit on S, moves that see as little or as much as possible on each side, a final place number for every interval, and a forward search that ends in these
 lists. With the list for 4 7 it wins the empty board after 2,700 positions, but for 5 9 it does not close a gap of two end points: with the complete list up to 18 end points (P = 4) A | A, A | B | A and A | B | C are not won after 1,260,000 positions
 each, though they are won with 19 and 20 end points.
+
+## Later results (31 December, 05:10 to 08:15)
+
+All from one program each, no second check yet, if nothing else is said.
+
+**The stable row of A B for 6 11 with N = 6 is a final loss** (930,139,878 windows, complete list, tcs, 05:45). N = 8 was stopped in limit 19. N = 7 has 565, 637, 2,451, 2,845, 44,970, 285,842, 2,026,147, 4,445,223 windows for limits 8 to 15, without a limit on N
+there are 45,599, 287,818, 2,093,351, 5,174,982 for 12 to 15. So N = 6 to 8 was too small to test the pattern of the table above: the row of A B C needs N = 15 and the row of A B C D needs 14, so A B probably needs 10 to 12.
+
+**Chains: fixed places with given room.** Every interval contains exactly one of a row of places, the rooms between neighbouring places take a, b, a, b, ... intervals, and the Algorithm has a + b - 2 colours. Least number of end points: (2,2) 2, (2,3) 3, (3,3) 5, (3,4) 7,
+(4,4) 10. A row A | BC | A | BC ... for 6 11 is (4,5): no win up to 16 end points with 4 places in view, up to 17 with 5 (193,560,593 windows, tcs), up to 13 with 6. (5,5): none up to 29 (other thread). Rooms that differ by 2 or more are final losses.
+If new places can be made where nothing is open, (4,5) is won with 15 (the stable row of A for 5 9).
+
+**Given rows.** The row costs nothing, S counts the end points of the other intervals. X | Y | X | Y with |X| = |Y| = w - 3: S = 5 for w = 4, 5, 6. |X| = |Y| = w - 4: S = 10 for A | B | A | B | A | B (w = 5) and AB | CD | AB | CD | AB | CD (w = 6). These are the chains
+(3,3) and (4,4). Rows of single intervals with period 1, 2, 3, ...: S = 3, 2, 2, 2 for w = 3 and 7, 5, 6, 5, 5, 5 for w = 4, so A | A | A is the hardest one.
+
+**One gap between two equal cliques of w - 2.** A | A (w = 3), AB | AB (w = 4), ABC | ABC (w = 5) are won with S = 3, 5, 7, also when every new interval has to meet at least w - 2 of the given ones. ABCD | ABCD (w = 6) is a **final loss** when every new interval meets at
+least 4 (9,072 windows) or 3 (279,998 windows) of them. With at least 2 it is open (4,415,416 windows for S = 11, still growing). With three equal cliques in a row it is won. This is the first place where w = 6 behaves in another way than w = 3, 4, 5.
+
+**Won rows of separate cliques for 6 11** (list up to 24 end points, P = 4, 230 shapes). The shortest: ABCD | EFG | any order of BCD; ABC | DEF | any order of ABC and one more; ABC | ABCD | ABCD; ABCD | ABCD | ABCD; ABCD | EFGH | any order of ABCD. No pair of 4-cliques.
+
+**A search forward from one pair of neighbouring cliques.** For 5 9 it wins ABCD | BCDE in 1 to 5 seconds with lists of only 8 to 12 end points. If a new interval may only meet different colours and may have at most 3 answers, 12,757 positions are enough instead of 322,851.
+ABCD | ABCE (19 end points) stays open after 9 million positions, and so does ABCDE | BCDEF for 6 11 after 7 million (list up to 24, P = 4).
+
+**The short strategy for 5 9 begins with few rows.** Of its 568,815 windows only 362 are rows of separate cliques: in 266 Builder adds to the row, from 96 he goes on across the gaps (mostly three or four groups of 2 and 3, for example ABC | DEA | FBD, at most 10 intervals).
+But each of the 96 rows still needs between 188 and 114,414 windows with more than 18 end points, and a forward search with the list up to 18 wins only 10 of them in 3 seconds each. So "rows first, then a search from every row" does not get around the long lists.
+
+**More colours for 5 9.** With 11 instead of 8 colours and P = 4 the board of the paragraph "No counting of colours" is not forced with up to 24 end points either (22 to 24: 217,003,679, 279,862,832, 502,664,931 windows).
+
+**Four equal groups of colours** (class game, the Algorithm only names a group): Builder wins for w = 3, 5, 7 with 5, 9, 14 end points. w = 7 needs P = 3.
+
+**Promises.** `near=1` (up to 22 end points) and `near=2` (up to 21) change the lists for 6 11 by less than 1 percent, so they don't make them shorter. For 4 7 with 8 end points 7,941 of 8,818 windows can be promised away one at a time without an earlier win. The Algorithm needs
+at least two kinds of neighbouring cliques of 3 there.
+
+**First-Fit** (least free colour) loses with 2w - 2 end points in view, the least possible number, for w = 2 to 5.
+
+**How far away is a win?** All counts point to 32 to 40 end points for 6 11: the pattern of the stable rows (38), the ladder of 5 9 (33 to 40), and the steps between neighbouring cases with odd and even w (5 to 9 from 3 5 to 4 7, 7 to 13, 10 to 16, 13 to 20; from the 20 of 5 9 this gives 31 to 37). Lists reach 26.
 
 ## Tried without gain
 
