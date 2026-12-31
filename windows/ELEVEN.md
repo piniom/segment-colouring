@@ -326,7 +326,7 @@ the Algorithm as many colours as it likes. Builder still reaches it for w = 3 (5
 colours and at most 4 pairwise disjoint intervals there is no such row up to 22 end points (18 to 22: 5,327,992, 11,247,626, 52,284,728, 80,408,519 and 217,003,679 windows), where 8 colours lose.
 
 **Two guesses that contradict each other.** All values and bounds known on 31 December (3, 5, 7, 9 exact; at least 10, 12, 13, 15 for w = 6 to 9, 20 for w = 12, and the general bounds 21w/13 and 55w/34) fit *floor(1.618 w) + 1, at most 2w - 1*, with
-the golden ratio. It would make 6 11 a loss. (Correction, 07:30: another thread now has floor((47w + 11) / 29) colours for every w >= 3, that is 1.6207w, which is more than this guess from w = 254 on. If that proof is right, the guess is wrong for large w.) The formula *(8w + 2P - 3) / 5* fits all finished lists too and gives 2w - 1 for P = w - 1, so a win of 6 11 with P = 5. The first guess only repeats what our plans reach today, the second one is checked only
+the golden ratio. It would make 6 11 a loss. (Correction, 07:30: another thread now has floor((47w + 11) / 29) colours for every w >= 3, that is 1.6207w, which is more than this guess from w = 254 on. If that proof is right, the guess is wrong for large w. Since 12:00 it is floor((57w + 16) / 35), 1.6286w.) The formula *(8w + 2P - 3) / 5* fits all finished lists too and gives 2w - 1 for P = w - 1, so a win of 6 11 with P = 5. The first guess only repeats what our plans reach today, the second one is checked only
 up to P = 4. So neither is a reason to believe in a win or a loss.
 
 **First step** (corrected, 07:05). Two neighbouring cliques of w - 1 that are not won at once: the first such pair is ABCD | BCDE for 5 9, a shift by one colour, with 14 end points and P = 3 (and ABCD | BCDA). For 4 7 it is ABC | BCD with 9 end points and P = 3, for
@@ -371,6 +371,16 @@ at least two kinds of neighbouring cliques of 3 there.
 **First-Fit** (least free colour) loses with 2w - 2 end points in view, the least possible number, for w = 2 to 5.
 
 **How far away is a win?** All counts point to 32 to 40 end points for 6 11: the pattern of the stable rows (38), the ladder of 5 9 (33 to 40), and the steps between neighbouring cases with odd and even w (5 to 9 from 3 5 to 4 7, 7 to 13, 10 to 16, 13 to 20; from the 20 of 5 9 this gives 31 to 37). Lists reach 26.
+
+## Later results (31 December, 08:15 to 12:10)
+
+The work went on with 8 14 and with ways to shorten the lists: [FOURTEEN.md](FOURTEEN.md) and [SHORTER.md](SHORTER.md). What belongs here:
+
+- **5 9 by P**: with P = 3 (a complete list) ABC | ABC, AB | CD | AB and AB | CD | BA are won, and nothing smaller. With P = 4: AB | AB, ABC | BCA and ABC | D | ABC with 17 end points, AB | BA and AB | C | AB with 18, the empty board with 22. Proofs that a second program accepts: ABC | ABC 19 positions,
+  AB | CD | BA and AB | CD | AB 18 each, AB | AB 1,123. For comparison: 4 7 AB | AB 10, 6 10 AB | AB 42, 7 12 ABC | ABC 42, ABC | BCA 83, AB | AB 132.
+- **How Builder repairs the wrong order** (AB | BA for 7 12): one interval far left over X, then one that sees only the nearest interval of Y. If it gets A again, the order AB | AB is reached, otherwise a new colour is spent, and stairs on both sides finish it.
+- **At most r repeats** (see SHORTER.md) gives 6 11 lists that are finite for every r. Not run yet for 6 11.
+- A guess for all w that makes 6 11 impossible is at the end of FOURTEEN.md. It is only a pattern in numbers.
 
 ## Tried without gain
 
